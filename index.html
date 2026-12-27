@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Living Maze — Sketch Planner</title>
+<title>Living Maze Planner</title>
 <style>
   :root { color-scheme: light; --ink: #243b31; --muted: #486155; --paper: #f2f4ec; --line: #c9d5c9; --hedge: #2d6147; --path: #f7edd8; --panel: #8e3d18; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
-  main { max-width: 1220px; margin: auto; padding: clamp(14px, 3vw, 40px); }
+  main { max-width: 900px; margin: auto; padding: clamp(14px, 3vw, 40px); }
   h1, h2, p { margin: 0; }
   h1 { font: bold clamp(2rem, 5vw, 3.4rem)/1.1 Georgia, serif; }
   h2 { font-size: 1.13rem; }
@@ -32,11 +32,8 @@
   .key { width: 15px; height: 15px; border: 1px solid #52665a; border-radius: 3px; display: inline-grid; place-items: center; font: bold 12px/1 system-ui, sans-serif; }
   .key.hedge { background: var(--hedge); }
   .key.path { background: var(--path); }
-  .key.slot { background: var(--path); color: #654b32; }
   .key.closed { background: var(--panel); color: white; }
   .key.route { background: #086981; }
-  .comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-  @media (max-width: 700px) { .comparison { grid-template-columns: 1fr; } }
   .map { position: relative; width: 100%; aspect-ratio: 1; margin-top: 19px; margin-left: 18px; width: calc(100% - 18px); background: var(--hedge); isolation: isolate; }
   .map svg, .hit { position: absolute; inset: 0; width: 100%; height: 100%; }
   .map svg { pointer-events: none; }
@@ -72,8 +69,23 @@
   .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #b4c3b6; border-radius: 999px; background: white; padding: 2px 9px; }
   .chip[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); font-weight: 650; }
   .chip i { width: 14px; height: 4px; border-radius: 2px; }
-  #verdict { margin: 12px 0; font-weight: 650; }
   footer { margin-top: 12px; }
+  .setupbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+  .setupbar + .setupbar { margin-top: 8px; }
+  .setupbar select { max-width: 100%; }
+  #setup { font-weight: 650; }
+  .compare { margin-top: 8px; font-size: .88rem; min-height: 1.4em; }
+  .compare:empty { min-height: 0; margin: 0; }
+  .loading { display: inline-flex; align-items: center; gap: 8px; }
+  .spinner { flex: none; width: 14px; height: 14px; border: 2px solid #c9d5c9; border-top-color: var(--hedge); border-radius: 50%; animation: spin .8s linear infinite; }
+  .primary .spinner { border-color: #ffffff60; border-top-color: white; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+  .busy-badge { position: absolute; z-index: 3; top: 50%; left: 50%; transform: translate(-50%, -50%); background: white; color: var(--ink); border-radius: 999px; padding: 8px 16px; box-shadow: 0 2px 10px #0003; font-weight: 650; pointer-events: none; }
+  .card[aria-busy="true"] .map > svg { opacity: .72; transition: opacity .2s; }
+  .gate.pending::before { opacity: .5; }
+  .metrics { min-height: 1.6em; }
+  .card .metrics { margin-top: 12px; }
 </style>
 </head>
 <body>
@@ -83,11 +95,11 @@
     <h1>Living Maze Planner</h1>
     <p class="subtitle">100 × 100 ft · 5-ft grid · 5-ft-tall hedges</p>
   </header>
-  <div class="designs" role="group" aria-label="Design">
+  <div class="designs" role="group" aria-label="Maze">
     <button type="button" data-design="sketch">My sketch</button>
     <button type="button" data-design="custom">Custom drawing</button>
   </div>
-  <section class="controls" aria-label="Design controls">
+  <section class="controls" aria-label="Maze controls">
     <div class="toolbar">
       <label for="mode"><strong>Edit</strong></label>
       <select id="mode"><option value="panels">Panel positions</option><option value="trace">Draw hedges</option></select>
@@ -95,7 +107,6 @@
       <input class="count" id="panel-count" type="number" min="1" max="30" value="6">
       <button type="button" class="action primary" id="auto">Auto-place panels</button>
       <button type="button" class="action" id="suggest">Suggest a panel move</button>
-      <button type="button" class="action" id="copy">Copy A to B</button>
       <button type="button" class="action" id="copy-sketch" hidden>Start from my sketch</button>
       <button type="button" class="action" id="reset">Restore sketch</button>
       <label for="routes"><strong>Routes</strong></label>
@@ -107,8 +118,8 @@
     </div>
     <p class="info" id="instructions"></p>
     <div class="suggestions" id="proposals" hidden>
-      <label>Alternate layout <select id="options" aria-label="Suggested placements for layout B"></select></label>
-      <button type="button" class="action primary" id="use">Apply to B</button>
+      <label>Suggestion <select id="options" aria-label="Suggested panel changes"></select></label>
+      <button type="button" class="action primary" id="use">Save as new setup</button>
     </div>
     <p class="info" id="status" role="status"></p>
     <p class="info warning" id="storage" hidden></p>
@@ -121,58 +132,35 @@
     <span><i class="key closed">━</i> Panel in place</span>
     <span><i class="key route"></i> Route (one color per path)</span><span><b>S</b> Entrance · <b>E</b> Exit</span>
   </div>
-  <section class="comparison" aria-label="Layout comparison">
-    <article class="card">
-      <div class="cardhead"><h2>Layout A</h2><button type="button" class="action" id="clear-a">Clear panels</button></div>
-      <p class="metrics" id="metrics-a"></p>
-      <div class="routes" id="routes-a" role="group" aria-label="Layout A routes"></div>
-      <div class="map" id="map-a" role="group" aria-label="Layout A"></div>
-      <p class="panels" id="panels-a"></p>
-    </article>
-    <article class="card">
-      <div class="cardhead"><h2>Layout B</h2><button type="button" class="action" id="clear-b">Clear panels</button></div>
-      <p class="metrics" id="metrics-b"></p>
-      <div class="routes" id="routes-b" role="group" aria-label="Layout B routes"></div>
-      <div class="map" id="map-b" role="group" aria-label="Layout B"></div>
-      <p class="panels" id="panels-b"></p>
-    </article>
-  </section>
-  <p id="verdict" aria-live="polite"></p>
-  <footer>Each square represents 5 × 5 ft. Panels fit in 5-ft gaps with hedge on both sides. In My sketch, the dashed outline marks the central clearing. A path is a walk from entrance to exit that never returns to a spot it has already passed; open areas (any 2 × 2 block of walkway) count as one spot, so wandering inside it doesn’t create new paths. The maps draw up to eight of the most distinct routes; each covers at least a third of its length on walkway the others don’t, so small detours around a single hedge block aren’t drawn separately. Panel positions are concept locations between hedge faces, not verified mounting points or emergency exits. Keep required exits clear and reconfigure only when the maze is empty.</footer>
+  <article class="card" aria-label="Maze map">
+    <div class="setupbar">
+      <label for="setup"><strong>Setup</strong></label>
+      <select id="setup" aria-describedby="setup-help"></select>
+      <button type="button" class="action" id="save-setup">Save as new setup</button>
+      <button type="button" class="action" id="rename-setup">Rename</button>
+      <button type="button" class="action" id="delete-setup">Delete</button>
+      <button type="button" class="action" id="clear-panels">Clear panels</button>
+    </div>
+    <div class="setupbar">
+      <label for="compare-with">Compare with</label>
+      <select id="compare-with"></select>
+    </div>
+    <p class="info" id="setup-help">A setup is one arrangement of movable panels. Hedges are shared by every setup.</p>
+    <p class="metrics" id="metrics"></p>
+    <p class="compare" id="compare" aria-live="polite"></p>
+    <div class="routes" id="route-chips" role="group" aria-label="Routes"></div>
+    <div class="map" id="map" role="group" aria-label="Maze"></div>
+    <p class="panels" id="panels"></p>
+  </article>
+  <footer>Each square represents 5 × 5 ft. Panels fit in 5-ft gaps with hedge on both sides. In My sketch, the dashed outline marks the central clearing. A path is a walk from entrance to exit that never returns to a spot it has already passed; open areas (any 2 × 2 block of walkway) count as one spot, so wandering inside one doesn’t create new paths. The map draws up to eight of the most distinct routes; each covers at least a third of its length on walkway the others don’t, so small detours around a single hedge block aren’t drawn separately. Panel positions are concept locations between hedge faces, not verified mounting points or emergency exits. Keep required exits clear and reconfigure only when the maze is empty.</footer>
 </main>
-<script>
+<script id="engine">
 'use strict';
 const SIZE = 20, CELL = 5, COUNT = SIZE * SIZE;
 const START = 19 * SIZE + 1, EXIT = SIZE + 19;
-const STORE = 'living-maze-planner-v2', LEGACY_STORE = 'living-maze-sketch-planner-v1';
-const TRACE = [
-  '####################',
-  '#..................E',
-  '#.##.#.#.#.#.#.#.#.#',
-  '#....#.#.#.#.#.#.#.#',
-  '#.##.#.........#.#.#',
-  '#....##.######.#.#.#',
-  '#.##.#.........#.#.#',
-  '#....#.#####.#.#.#.#',
-  '#.####.#.....#.#.#.#',
-  '#......#....##.#.#.#',
-  '#.######....#......#',
-  '#.#.........#.######',
-  '#.#.#.#######......#',
-  '#.#.#.#.....###.##.#',
-  '#.#.....#.#........#',
-  '#.#.#####.#####.#.##',
-  '#...............#..#',
-  '####.####.########.#',
-  '#..................#',
-  '#S##################'
-].join('');
-const KEYS = ['a', 'b'];
-const $ = id => document.getElementById(id);
 const row = i => Math.floor(i / SIZE), col = i => i % SIZE;
 const column = i => String.fromCharCode(65 + i);
 const coordinate = i => `${column(col(i))}${row(i) + 1}`;
-const name = key => key.toUpperCase();
 const inside = i => row(i) > 0 && row(i) < SIZE - 1 && col(i) > 0 && col(i) < SIZE - 1;
 const adjacent = Array.from({ length: COUNT }, (_, i) => [
   col(i) > 0 ? i - 1 : -1, col(i) < SIZE - 1 ? i + 1 : -1, i - SIZE, i + SIZE
@@ -349,21 +337,119 @@ function countPaths(tiles, panels) {
   return { count, capped };
 }
 
+
+// Adds panels one at a time, each time choosing the spot that most lengthens the route (or, when
+// `avoid` is given, steers it away from those tiles) without cutting off any part of the maze.
+function greedyPanels(tiles, count, avoid) {
+  const sites = [...gateSites(tiles).keys()], base = trace(tiles, []), placed = [];
+  let current = base;
+  for (let n = 0; n < count; n++) {
+    let best = null;
+    for (const id of sites) {
+      if (placed.includes(id)) continue;
+      const test = trace(tiles, [...placed, id]);
+      if (test.feet === null || test.isolated > base.isolated || test.route.join() === current.route.join()) continue;
+      const fresh = avoid ? test.route.filter(t => !avoid.has(t)).length : 0;
+      const score = test.feet + fresh * CELL * 2;
+      if (!best || score > best.score) best = { id, test, score };
+    }
+    if (!best) break;
+    placed.push(best.id);
+    current = best.test;
+  }
+  return { placed, result: current };
+}
+
+// Everything the planner shows for one layout, in a form that can be posted from a worker.
+function analyzeLayout(tiles, panels) {
+  const result = trace(tiles, panels);
+  Object.assign(result, routeOptions(tiles, panels, result.route));
+  const { count, capped } = countPaths(tiles, panels);
+  if (!capped && count < result.routes.length) result.routes = result.routes.slice(0, count);
+  const siteKinds = [];
+  for (const id of gateSites(tiles).keys()) {
+    if (panels.includes(id)) continue;
+    const test = trace(tiles, [...panels, id]);
+    const cuts = test.isolated > result.isolated || (test.feet === null && result.feet !== null);
+    siteKinds.push([id, cuts ? 'trap' : test.route.join() === result.route.join() ? 'safe' : 'reroute']);
+  }
+  return Object.assign(result, { paths: count, capped, siteKinds });
+}
+// Places panels to lengthen the route; with other setups given, steers away from their routes.
+function autoPanels(tiles, count, otherPanelSets) {
+  const avoid = otherPanelSets.length ? new Set(otherPanelSets.flatMap(panels => trace(tiles, panels).route)) : null;
+  const { placed, result } = greedyPanels(tiles, count, avoid);
+  return { placed, feet: result.feet };
+}
+const TASKS = { analyze: analyzeLayout, auto: autoPanels };
+if (typeof window === 'undefined') {
+  self.onmessage = ({ data }) => self.postMessage({ id: data.id, result: TASKS[data.task](...data.args) });
+}
+</script>
+<script>
+'use strict';
+const STORE = 'living-maze-planner-v3', OLD_STORE = 'living-maze-planner-v2', LEGACY_STORE = 'living-maze-sketch-planner-v1';
+const TRACE = [
+  '####################',
+  '#..................E',
+  '#.##.#.#.#.#.#.#.#.#',
+  '#....#.#.#.#.#.#.#.#',
+  '#.##.#.........#.#.#',
+  '#....##.######.#.#.#',
+  '#.##.#.........#.#.#',
+  '#....#.#####.#.#.#.#',
+  '#.####.#.....#.#.#.#',
+  '#......#....##.#.#.#',
+  '#.######....#......#',
+  '#.#.........#.######',
+  '#.#.#.#######......#',
+  '#.#.#.#.....###.##.#',
+  '#.#.....#.#........#',
+  '#.#.#####.#####.#.##',
+  '#...............#..#',
+  '####.####.########.#',
+  '#..................#',
+  '#S##################'
+].join('');
+const $ = id => document.getElementById(id);
 const DESIGNS = { sketch: 'My sketch', custom: 'Custom drawing' };
-function initial(design = 'sketch') {
-  if (design === 'custom') return { tiles: Array.from({ length: COUNT }, (_, i) => inside(i) || i === START || i === EXIT), a: [], b: [] };
-  return { tiles: Array.from(TRACE, char => char !== '#'), a: [], b: [idOf(54, 74)] };
+const NAME_LIMIT = 40;
+const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+const quoted = setup => `“${setup.name}”`;
+
+function initial(design) {
+  if (design === 'custom') {
+    return { tiles: Array.from({ length: COUNT }, (_, i) => inside(i) || i === START || i === EXIT),
+      setups: [{ name: 'Setup 1', panels: [] }], current: 0 };
+  }
+  return { tiles: Array.from(TRACE, char => char !== '#'),
+    setups: [{ name: 'No panels', panels: [] }, { name: 'One panel at O3–O4', panels: [idOf(54, 74)] }], current: 0 };
+}
+function validTiles(tiles) {
+  return Array.isArray(tiles) && tiles.length === COUNT && tiles.every((tile, i) =>
+    typeof tile === 'boolean' && (inside(i) || tile === (i === START || i === EXIT)));
+}
+function validPanels(panels, sites) {
+  return Array.isArray(panels) && panels.every(id => sites.has(id)) && new Set(panels).size === panels.length;
+}
+function validDesign(data) {
+  if (!validTiles(data?.tiles) || !Array.isArray(data.setups) || !data.setups.length) return false;
+  const sites = gateSites(data.tiles);
+  return data.setups.every(s => typeof s?.name === 'string' && s.name.trim() && validPanels(s.panels, sites))
+    && Number.isInteger(data.current) && data.current >= 0 && data.current < data.setups.length;
+}
+// Earlier versions stored two side-by-side layouts (A and B); they become two setups.
+function fromPair(old) {
+  if (!validTiles(old?.tiles)) return null;
+  const sites = gateSites(old.tiles);
+  if (!validPanels(old.a, sites) || !validPanels(old.b, sites)) return null;
+  const setups = !old.a.length && !old.b.length ? [{ name: 'Setup 1', panels: [] }]
+    : [{ name: 'Setup A', panels: old.a }, { name: 'Setup B', panels: old.b }];
+  return { tiles: old.tiles, setups, current: 0 };
 }
 function notice(text) {
   $('storage').hidden = false;
   $('storage').textContent = text;
-}
-function validDesign(data) {
-  if (!Array.isArray(data?.tiles) || data.tiles.length !== COUNT || !data.tiles.every((tile, i) =>
-    typeof tile === 'boolean' && (inside(i) || tile === (i === START || i === EXIT)))) return false;
-  const sites = gateSites(data.tiles);
-  return KEYS.every(key => Array.isArray(data[key]) && data[key].every(id => sites.has(id))
-    && new Set(data[key]).size === data[key].length);
 }
 function load() {
   const fresh = { design: 'sketch', designs: { sketch: initial('sketch'), custom: initial('custom') } };
@@ -374,8 +460,13 @@ function load() {
       if (!Object.hasOwn(DESIGNS, data?.design) || !Object.keys(DESIGNS).every(d => validDesign(data.designs?.[d]))) throw new Error('Invalid designs');
       return data;
     }
-    const legacy = JSON.parse(localStorage.getItem(LEGACY_STORE));
-    if (validDesign(legacy)) fresh.designs.sketch = { tiles: legacy.tiles, a: legacy.a, b: legacy.b };
+    const old = JSON.parse(localStorage.getItem(OLD_STORE));
+    if (old?.designs) {
+      for (const design of Object.keys(DESIGNS)) fresh.designs[design] = fromPair(old.designs[design]) || fresh.designs[design];
+      if (Object.hasOwn(DESIGNS, old.design)) fresh.design = old.design;
+      return fresh;
+    }
+    fresh.designs.sketch = fromPair(JSON.parse(localStorage.getItem(LEGACY_STORE))) || fresh.designs.sketch;
     return fresh;
   } catch {
     notice('Could not load the saved designs. Showing the originals.');
@@ -383,8 +474,8 @@ function load() {
   }
 }
 let store = load(), state = store.designs[store.design], proposals = [];
-const tileFocus = { a: SIZE + 1, b: SIZE + 1 };
-const focused = { a: null, b: null };
+let tileFocus = SIZE + 1, focused = null, compareTarget = null;
+const currentSetup = () => state.setups[state.current];
 function save() {
   try {
     localStorage.setItem(STORE, JSON.stringify(store));
@@ -394,10 +485,96 @@ function save() {
   }
 }
 
+// Path counting and panel checks can take a while on busy layouts, so they run in a background
+// worker built from the #engine script. If workers are unavailable, they run here after a short
+// pause so the loading indicator can appear first.
+const jobs = new Map();
+let worker = null, workerUrl = null, jobSeq = 0, workerAvailable = typeof Worker === 'function';
+function runLocally(job) {
+  setTimeout(() => {
+    if (jobs.get(job.id) !== job) return;
+    jobs.delete(job.id);
+    job.resolve(TASKS[job.task](...job.args));
+  }, 30);
+}
+function stopWorker() {
+  worker?.terminate();
+  if (workerUrl) URL.revokeObjectURL(workerUrl);
+  worker = workerUrl = null;
+}
+function startWorker() {
+  try {
+    workerUrl = URL.createObjectURL(new Blob([$('engine').textContent], { type: 'text/javascript' }));
+    worker = new Worker(workerUrl);
+    worker.onmessage = ({ data }) => {
+      const job = jobs.get(data.id);
+      if (!job) return;
+      jobs.delete(data.id);
+      job.resolve(data.result);
+    };
+    worker.onerror = event => {
+      event.preventDefault();
+      stopWorker();
+      workerAvailable = false;
+      jobs.forEach(runLocally);
+    };
+  } catch {
+    stopWorker();
+    workerAvailable = false;
+  }
+}
+function runTask(task, args) {
+  return new Promise(resolve => {
+    const job = { id: ++jobSeq, task, args, resolve };
+    jobs.set(job.id, job);
+    if (workerAvailable && !worker) startWorker();
+    if (worker) worker.postMessage({ id: job.id, task, args });
+    else runLocally(job);
+  });
+}
+function cancelTasks() {
+  jobs.clear();
+  stopWorker();
+}
+
+const cache = new Map(), pending = new Set();
+let wanted = new Set(), autoJob = null;
+const signatureOf = (tiles, panels) => `${tiles.map(Number).join('')}|${[...panels].sort().join()}`;
+function request(tiles, panels) {
+  const signature = signatureOf(tiles, panels);
+  wanted.add(signature);
+  if (cache.has(signature)) {
+    const result = cache.get(signature);
+    cache.delete(signature);
+    cache.set(signature, result);
+    return result;
+  }
+  if (!pending.has(signature) && !autoJob) {
+    pending.add(signature);
+    runTask('analyze', [tiles.slice(), panels.slice()]).then(result => {
+      if (!pending.delete(signature)) return;
+      result.siteKinds = new Map(result.siteKinds);
+      cache.set(signature, result);
+      if (cache.size > 40) cache.delete(cache.keys().next().value);
+      render();
+    });
+  }
+  return null;
+}
+
 function svg(tag, attrs) {
   const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
   return el;
+}
+function spinnerLabel(text) {
+  const wrap = document.createElement('span');
+  const spin = document.createElement('span');
+  wrap.className = 'loading';
+  spin.className = 'spinner';
+  spin.setAttribute('aria-hidden', 'true');
+  wrap.append(spin, text);
+  return wrap;
 }
 const center = i => [(col(i) + 0.5) * CELL, (row(i) + 0.5) * CELL];
 function appendAxes(map) {
@@ -413,8 +590,12 @@ function appendAxes(map) {
     map.append(strip);
   }
 }
-function paintMap(key, result, sites) {
-  const map = $(`map-${key}`), ink = svg('svg', { viewBox: '0 0 100 100', 'aria-hidden': 'true' });
+const WAITING = { routes: [], siteKinds: new Map(), pending: true };
+const MEANING = { closed: 'panel in place', reroute: 'reroutes visitors', safe: 'safe, same route',
+  trap: 'would cut off part of the maze', pending: 'checking…' };
+function paintMap(result, sites) {
+  const map = $('map'), panels = currentSetup().panels;
+  const ink = svg('svg', { viewBox: '0 0 100 100', 'aria-hidden': 'true' });
   const hit = document.createElement('div');
   hit.className = 'hit';
   state.tiles.forEach((walkable, i) => {
@@ -428,7 +609,7 @@ function paintMap(key, result, sites) {
   if (store.design === 'sketch') ink.append(svg('rect', { x: 40.5, y: 40.5, width: 19, height: 19, rx: 1,
     fill: 'none', stroke: '#6f5e41', 'stroke-width': '.35', 'stroke-dasharray': '1 1' }));
   const shown = visibleRoutes(result);
-  const focus = shown.length > 1 ? focused[key] : null;
+  const focus = shown.length > 1 ? focused : null;
   const spacing = shown.length > 1 ? Math.min(0.6, 3.2 / (shown.length - 1)) : 0;
   const order = shown.map((_, k) => k).reverse();
   if (focus !== null) order.push(...order.splice(order.indexOf(focus), 1));
@@ -454,11 +635,11 @@ function paintMap(key, result, sites) {
       button.type = 'button';
       button.className = 'tile';
       button.disabled = !inside(i);
-      button.tabIndex = i === tileFocus[key] ? 0 : -1;
-      button.setAttribute('aria-label', `${coordinate(i)}: ${walkable ? 'path' : 'hedge'}`);
+      button.tabIndex = i === tileFocus ? 0 : -1;
+      button.setAttribute('aria-label', `${coordinate(i)}: ${walkable ? 'walkway' : 'hedge'}`);
       button.addEventListener('click', event => {
         // Mouse and touch painting is handled by the map's pointer events; this covers the keyboard.
-        if (event.detail === 0) editTile(key, i);
+        if (event.detail === 0) editTile(i);
       });
       button.addEventListener('keydown', event => {
         const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -SIZE, ArrowDown: SIZE }[event.key];
@@ -466,49 +647,53 @@ function paintMap(key, result, sites) {
         event.preventDefault();
         const next = i + step;
         if (!inside(next)) return;
-        tileFocus[key] = next;
+        tileFocus = next;
         button.tabIndex = -1;
         hit.children[next].tabIndex = 0;
         hit.children[next].focus();
       });
       hit.append(button);
     });
-    for (const id of state[key]) {
+    for (const id of panels) {
       const { a, b } = sites.get(id);
       const [ax, ay] = center(a), [bx, by] = center(b);
-      const x = (ax + bx) / 2, y = (ay + by) / 2;
-      const half = CELL / 2;
+      const x = (ax + bx) / 2, y = (ay + by) / 2, half = CELL / 2;
       ink.append(svg('line', { x1: x - (ax === bx ? half : 0), x2: x + (ax === bx ? half : 0),
         y1: y - (ay === by ? half : 0), y2: y + (ay === by ? half : 0), stroke: 'var(--panel)', 'stroke-width': '1' }));
     }
   } else {
     for (const { id, a, b, vertical, label } of sites.values()) {
       const button = document.createElement('button');
-      const active = state[key].includes(id);
-      const kind = active ? 'closed' : result.siteKinds.get(id);
+      const active = panels.includes(id);
+      const kind = active ? 'closed' : result.siteKinds.get(id) || 'pending';
       const [ax, ay] = center(a), [bx, by] = center(b);
-      const meaning = { closed: 'panel in place', reroute: 'reroutes visitors', safe: 'safe, same route', trap: 'would cut off part of the maze' }[kind];
       button.type = 'button';
       button.className = `gate ${vertical ? 'vertical' : 'horizontal'} ${kind}`;
       button.dataset.gate = id;
       button.style.left = `${(ax + bx) / 2}%`;
       button.style.top = `${(ay + by) / 2}%`;
-      button.setAttribute('aria-label', `Panel spot ${label}: ${meaning}`);
+      button.setAttribute('aria-label', `Panel spot ${label}: ${MEANING[kind]}`);
       button.setAttribute('aria-pressed', String(active));
-      button.title = `${label}: ${meaning}. Click to ${active ? 'remove' : 'place'} a panel.`;
-      button.addEventListener('click', () => editPanel(key, id, label));
+      button.title = `${label}: ${MEANING[kind]}. Click to ${active ? 'remove' : 'place'} a panel.`;
+      button.addEventListener('click', () => editPanel(id, label));
       hit.append(button);
     }
   }
   map.replaceChildren(ink, hit);
+  if (result.pending) {
+    const badge = document.createElement('div');
+    badge.className = 'busy-badge';
+    badge.append(spinnerLabel('Calculating…'));
+    map.append(badge);
+  }
   appendAxes(map);
 }
 function visibleRoutes(result) {
   const mode = $('routes').value;
   return mode === 'none' ? [] : result.routes.slice(0, mode === 'short' ? 1 : ROUTE_COLORS.length);
 }
-function renderRoutes(key, result) {
-  const box = $(`routes-${key}`), shown = visibleRoutes(result);
+function renderRoutes(result) {
+  const box = $('route-chips'), shown = visibleRoutes(result);
   box.replaceChildren();
   shown.forEach((route, k) => {
     const chip = document.createElement('button');
@@ -517,115 +702,158 @@ function renderRoutes(key, result) {
     chip.className = 'chip';
     swatch.style.background = ROUTE_COLORS[k];
     chip.append(swatch, `${k === 0 ? 'Shortest' : `Route ${k + 1}`} · ${route.length * CELL} ft`);
-    chip.setAttribute('aria-pressed', String(focused[key] === k));
+    chip.setAttribute('aria-pressed', String(focused === k));
     chip.title = shown.length > 1 ? 'Highlight this route' : '';
     chip.disabled = shown.length < 2;
     chip.addEventListener('click', () => {
-      focused[key] = focused[key] === k ? null : k;
+      focused = focused === k ? null : k;
       render();
-      $(`routes-${key}`).children[k].focus();
+      $('route-chips').children[k].focus();
     });
     box.append(chip);
   });
 }
-const analysisCache = { a: null, b: null };
-function analyze(key) {
-  const signature = `${state.tiles.map(Number).join('')}|${[...state[key]].sort().join()}`;
-  if (analysisCache[key]?.signature !== signature) {
-    const result = trace(state.tiles, state[key]);
-    Object.assign(result, routeOptions(state.tiles, state[key], result.route));
-    const { count, capped } = countPaths(state.tiles, state[key]);
-    if (!capped && count < result.routes.length) result.routes = result.routes.slice(0, count);
-    result.siteKinds = new Map();
-    for (const id of gateSites(state.tiles).keys()) {
-      if (state[key].includes(id)) continue;
-      const test = trace(state.tiles, [...state[key], id]);
-      const cuts = test.isolated > result.isolated || (test.feet === null && result.feet !== null);
-      result.siteKinds.set(id, cuts ? 'trap' : test.route.join() === result.route.join() ? 'safe' : 'reroute');
-    }
-    analysisCache[key] = { signature, result: Object.assign(result, { paths: count, capped }) };
-  }
-  return analysisCache[key].result;
+const pathCount = result => `${result.capped ? 'More than ' : ''}${plural(result.paths, 'possible path')}`;
+const placedList = (panels, sites) => (panels.length ? panels.map(id => sites.get(id).label).join(', ') : 'none');
+function renderSetups() {
+  const setupSelect = $('setup'), compareSelect = $('compare-with');
+  setupSelect.replaceChildren(...state.setups.map((setup, k) => {
+    const option = document.createElement('option');
+    option.value = k;
+    option.textContent = `${setup.name} · ${plural(setup.panels.length, 'panel')}`;
+    return option;
+  }));
+  setupSelect.value = state.current;
+  if (!state.setups.includes(compareTarget) || compareTarget === currentSetup()) compareTarget = null;
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = state.setups.length > 1 ? 'Nothing' : 'Nothing (save another setup first)';
+  compareSelect.replaceChildren(none, ...state.setups.flatMap((setup, k) => {
+    if (k === state.current) return [];
+    const option = document.createElement('option');
+    option.value = k;
+    option.textContent = setup.name;
+    return [option];
+  }));
+  compareSelect.value = compareTarget ? state.setups.indexOf(compareTarget) : '';
+  compareSelect.disabled = state.setups.length < 2;
+  $('delete-setup').disabled = state.setups.length < 2;
 }
-const pathCount = result => `${result.capped ? 'More than ' : ''}${result.paths.toLocaleString()} possible path${result.paths === 1 && !result.capped ? '' : 's'}`;
+function renderComparison(result, sites) {
+  const box = $('compare');
+  box.replaceChildren();
+  if (!compareTarget) return;
+  const other = request(state.tiles, compareTarget.panels);
+  if (!result || !other) {
+    box.append(spinnerLabel(`Comparing with ${quoted(compareTarget)}…`));
+    return;
+  }
+  const mine = new Set(currentSetup().panels), theirs = new Set(compareTarget.panels);
+  const added = [...mine].filter(id => !theirs.has(id)), removed = [...theirs].filter(id => !mine.has(id));
+  const parts = [];
+  if (result.feet === null || other.feet === null) parts.push('one setup has no route to the exit');
+  else {
+    const delta = result.feet - other.feet;
+    parts.push(delta ? `shortest route ${Math.abs(delta)} ft ${delta > 0 ? 'longer' : 'shorter'} (${result.feet} vs ${other.feet} ft)`
+      : result.route.join() === other.route.join() ? `same shortest route (${result.feet} ft)` : `different shortest route, same length (${result.feet} ft)`);
+    const diff = result.paths - other.paths;
+    parts.push(result.capped || other.capped ? `${pathCount(result)} vs ${pathCount(other)}`
+      : diff ? `${Math.abs(diff).toLocaleString()} ${diff > 0 ? 'more' : 'fewer'} possible paths (${result.paths.toLocaleString()} vs ${other.paths.toLocaleString()})`
+      : `same number of possible paths (${result.paths.toLocaleString()})`);
+  }
+  if (!added.length && !removed.length) parts.push('same panels');
+  else {
+    if (added.length) parts.push(`panel${added.length === 1 ? '' : 's'} added at ${placedList(added, sites)}`);
+    if (removed.length) parts.push(`panel${removed.length === 1 ? '' : 's'} removed from ${placedList(removed, sites)}`);
+  }
+  const label = document.createElement('strong');
+  label.textContent = `Compared with ${quoted(compareTarget)}: `;
+  box.append(label, `${parts.join(' · ')}.`);
+}
 function render() {
-  const sites = gateSites(state.tiles);
-  const [a, b] = KEYS.map(key => {
-    const result = analyze(key);
-    if (focused[key] !== null && focused[key] >= visibleRoutes(result).length) focused[key] = null;
-    paintMap(key, result, sites);
-    renderRoutes(key, result);
-    const metrics = $(`metrics-${key}`);
-    const isolated = result.isolated ? `${result.isolated} path tile${result.isolated === 1 ? '' : 's'} cut off` : 'All paths reachable';
-    const clearing = store.design !== 'sketch' ? '' : result.clearing ? ' · shortest goes via clearing' : ' · shortest bypasses clearing';
-    const shown = `${result.routes.length} most distinct shown`;
-    metrics.replaceChildren();
+  wanted = new Set();
+  const sites = gateSites(state.tiles), setup = currentSetup();
+  const result = request(state.tiles, setup.panels);
+  const card = $('map').closest('.card');
+  card.setAttribute('aria-busy', String(!result));
+  const metrics = $('metrics');
+  metrics.replaceChildren();
+  if (!result) {
+    paintMap(WAITING, sites);
+    $('route-chips').replaceChildren();
+    metrics.append(spinnerLabel(autoJob ? 'Placing panels…' : 'Calculating paths and panel spots…'));
+    metrics.classList.remove('warning');
+    $('panels').textContent = `Checking panel spots…\nPanels placed (${setup.panels.length}): ${placedList(setup.panels, sites)}`;
+  } else {
+    if (focused !== null && focused >= visibleRoutes(result).length) focused = null;
+    paintMap(result, sites);
+    renderRoutes(result);
+    const isolated = result.isolated ? `${plural(result.isolated, 'walkway square')} cut off` : 'All walkways reachable';
+    const clearing = store.design !== 'sketch' || result.feet === null ? '' : result.clearing ? ' · shortest goes via clearing' : ' · shortest bypasses clearing';
     if (result.feet === null) metrics.append('No route to the exit');
     else {
       const strong = document.createElement('strong');
       strong.textContent = pathCount(result);
-      metrics.append(strong, ` · ${shown}${clearing}`);
+      metrics.append(strong, ` · shortest route ${result.feet} ft · ${result.routes.length} most distinct drawn${clearing}`);
     }
     metrics.append(` · ${isolated}`);
     metrics.classList.toggle('warning', Boolean(result.isolated) || result.feet === null);
     const kinds = [...result.siteKinds.values()], tally = kind => kinds.filter(k => k === kind).length;
-    const placed = state[key].length ? state[key].map(id => sites.get(id).label).join(', ') : 'none';
-    $(`panels-${key}`).textContent = `Open panel spots: ${tally('reroute')} reroute · ${tally('safe')} safe · ${tally('trap')} would cut off\nPanels placed (${state[key].length}): ${placed}`;
-    return result;
-  });
-  const delta = b.feet - a.feet;
-  let verdict = 'At least one layout has no route to the exit.';
-  if (a.feet !== null && b.feet !== null) {
-    if (a.route.join() === b.route.join()) verdict = 'The shortest route is the same in both layouts.';
-    else if (!delta) verdict = 'The shortest routes differ, but both have the same length.';
-    else verdict = `Layout B’s shortest route is ${Math.abs(delta)} ft ${delta > 0 ? 'longer' : 'shorter'} than layout A’s.`;
-    if (a.paths !== b.paths || a.capped !== b.capped) {
-      verdict += ` A has ${pathCount(a)}; B has ${pathCount(b)}.`;
-    }
+    $('panels').textContent = `Open panel spots: ${tally('reroute')} reroute · ${tally('safe')} safe · ${tally('trap')} would cut off\nPanels placed (${setup.panels.length}): ${placedList(setup.panels, sites)}`;
   }
-  $('verdict').textContent = verdict;
+  renderSetups();
+  renderComparison(result, sites);
   const sketch = store.design === 'sketch';
   document.querySelectorAll('[data-design]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.design === store.design)));
   $('eyebrow').textContent = sketch ? 'Traced from your paper drawing' : 'Your custom drawing';
   $('reset').textContent = sketch ? 'Restore sketch' : 'Clear drawing';
   $('copy-sketch').hidden = sketch;
   $('instructions').textContent = $('mode').value === 'panels'
-    ? 'Click a dot to place a panel, or click a solid bar to remove it. Panels are independent in A and B. Orange dots reroute visitors; dashed dots would cut off part of the maze.'
-    : 'Click or drag across squares to paint hedges. Start a drag on a hedge to erase back to walkway. Changes apply to both A and B. Keyboard: arrow keys to move, Enter to switch a square.';
+    ? `Click a dot to place a panel in ${quoted(setup)}, or click a solid bar to remove it. Orange dots reroute visitors; dashed rings would cut off part of the maze.`
+    : 'Click or drag across squares to paint hedges. Start a drag on a hedge to erase back to walkway. Hedges are shared by every setup. Keyboard: arrow keys to move, Enter to switch a square.';
+  // Stop calculations for layouts that are no longer on screen so the current one starts right away.
+  if ([...pending].some(signature => !wanted.has(signature))) {
+    cancelTasks();
+    pending.clear();
+    queueMicrotask(render);
+  }
 }
 function commit(message) {
-  focused.a = focused.b = null;
+  focused = null;
   $('proposals').hidden = true;
   save();
   render();
-  $('status').textContent = message;
+  if (message) $('status').textContent = message;
 }
-function editPanel(key, id, label) {
-  const placed = state[key].includes(id);
-  state[key] = placed ? state[key].filter(site => site !== id) : [...state[key], id];
-  commit(`${placed ? 'Removed' : 'Placed'} panel at ${label} in layout ${name(key)}.`);
-  $(`map-${key}`).querySelector(`[data-gate="${id}"]`)?.focus();
+function editPanel(id, label) {
+  const setup = currentSetup(), placed = setup.panels.includes(id);
+  setup.panels = placed ? setup.panels.filter(site => site !== id) : [...setup.panels, id];
+  commit(`${placed ? 'Removed' : 'Placed'} panel at ${label} in ${quoted(setup)}.`);
+  $('map').querySelector(`[data-gate="${id}"]`)?.focus();
 }
 function finishTiles(changed, walkway) {
   const sites = gateSites(state.tiles);
-  const before = state.a.length + state.b.length;
-  for (const layout of KEYS) state[layout] = state[layout].filter(id => sites.has(id));
-  const removed = before - state.a.length - state.b.length;
+  let removed = 0;
+  for (const setup of state.setups) {
+    const kept = setup.panels.filter(id => sites.has(id));
+    removed += setup.panels.length - kept.length;
+    setup.panels = kept;
+  }
   const what = changed.size === 1
     ? `${coordinate([...changed][0])} is now ${walkway ? 'walkway' : 'hedge'}`
     : `Painted ${changed.size} squares as ${walkway ? 'walkway' : 'hedge'}`;
-  commit(removed ? `${what}. Removed ${removed} panel placement${removed === 1 ? '' : 's'} that no longer fit.` : `${what}.`);
+  commit(removed ? `${what}. Removed ${plural(removed, 'panel')} that no longer fit.` : `${what}.`);
 }
-function editTile(key, i) {
-  tileFocus[key] = i;
+function editTile(i) {
+  tileFocus = i;
   state.tiles[i] = !state.tiles[i];
   finishTiles(new Set([i]), state.tiles[i]);
-  $(`map-${key}`).querySelector('.tile[tabindex="0"]')?.focus();
+  $('map').querySelector('.tile[tabindex="0"]')?.focus();
 }
 
 let painting = null;
-function tileAt(key, event) {
-  const box = $(`map-${key}`).getBoundingClientRect();
+function tileAt(event) {
+  const box = $('map').getBoundingClientRect();
   const c = Math.floor((event.clientX - box.left) / box.width * SIZE);
   const r = Math.floor((event.clientY - box.top) / box.height * SIZE);
   return r >= 0 && r < SIZE && c >= 0 && c < SIZE ? r * SIZE + c : -1;
@@ -634,83 +862,133 @@ function paintTile(i) {
   if (i < 0 || !inside(i) || state.tiles[i] === painting.walkway) return;
   state.tiles[i] = painting.walkway;
   painting.changed.add(i);
-  for (const key of KEYS) {
-    $(`map-${key}`).querySelector(`rect[data-tile="${i}"]`)?.setAttribute('fill', painting.walkway ? 'var(--path)' : 'none');
-  }
+  $('map').querySelector(`rect[data-tile="${i}"]`)?.setAttribute('fill', painting.walkway ? 'var(--path)' : 'none');
 }
-for (const key of KEYS) {
-  const map = $(`map-${key}`);
-  map.addEventListener('pointerdown', event => {
-    if ($('mode').value !== 'trace' || event.button !== 0) return;
-    const i = tileAt(key, event);
-    if (i < 0 || !inside(i)) return;
-    event.preventDefault();
-    painting = { key, walkway: !state.tiles[i], changed: new Set() };
-    tileFocus[key] = i;
-    map.setPointerCapture(event.pointerId);
-    paintTile(i);
-  });
-  map.addEventListener('pointermove', event => {
-    if (painting?.key === key) paintTile(tileAt(key, event));
-  });
-  const finish = () => {
-    if (painting?.key !== key) return;
-    const { changed, walkway } = painting;
-    painting = null;
-    if (changed.size) finishTiles(changed, walkway);
-  };
-  map.addEventListener('pointerup', finish);
-  map.addEventListener('pointercancel', finish);
-}
+$('map').addEventListener('pointerdown', event => {
+  if ($('mode').value !== 'trace' || event.button !== 0) return;
+  const i = tileAt(event);
+  if (i < 0 || !inside(i)) return;
+  event.preventDefault();
+  painting = { walkway: !state.tiles[i], changed: new Set() };
+  tileFocus = i;
+  $('map').setPointerCapture(event.pointerId);
+  paintTile(i);
+});
+$('map').addEventListener('pointermove', event => {
+  if (painting) paintTile(tileAt(event));
+});
+const finishPainting = () => {
+  if (!painting) return;
+  const { changed, walkway } = painting;
+  painting = null;
+  if (changed.size) finishTiles(changed, walkway);
+};
+$('map').addEventListener('pointerup', finishPainting);
+$('map').addEventListener('pointercancel', finishPainting);
 
-// Adds panels one at a time, each time choosing the spot that most lengthens the route (or, when
-// `avoid` is given, steers it away from those tiles) without cutting off any part of the maze.
-function greedyPanels(tiles, count, avoid) {
-  const sites = [...gateSites(tiles).keys()], base = trace(tiles, []), placed = [];
-  let current = base;
-  for (let n = 0; n < count; n++) {
-    let best = null;
-    for (const id of sites) {
-      if (placed.includes(id)) continue;
-      const test = trace(tiles, [...placed, id]);
-      if (test.feet === null || test.isolated > base.isolated || test.route.join() === current.route.join()) continue;
-      const fresh = avoid ? test.route.filter(t => !avoid.has(t)).length : 0;
-      const score = test.feet + fresh * CELL * 2;
-      if (!best || score > best.score) best = { id, test, score };
-    }
-    if (!best) break;
-    placed.push(best.id);
-    current = best.test;
-  }
-  return { placed, result: current };
+function askName(message, fallback) {
+  const answer = window.prompt(message, fallback);
+  if (answer === null) return null;
+  return (answer.trim() || fallback).slice(0, NAME_LIMIT);
+}
+function addSetup(name, panels, message) {
+  compareTarget = currentSetup();
+  state.setups.push({ name, panels });
+  state.current = state.setups.length - 1;
+  commit(message);
+}
+$('setup').addEventListener('change', () => {
+  const next = Number($('setup').value);
+  if (next === state.current) return;
+  compareTarget = currentSetup();
+  state.current = next;
+  commit(`Showing ${quoted(currentSetup())}, compared with ${quoted(compareTarget)}.`);
+});
+$('compare-with').addEventListener('change', () => {
+  const value = $('compare-with').value;
+  compareTarget = value === '' ? null : state.setups[Number(value)];
+  render();
+});
+$('save-setup').addEventListener('click', () => {
+  const from = currentSetup();
+  const name = askName(`Name for the new setup (a copy of ${quoted(from)}):`, `Setup ${state.setups.length + 1}`);
+  if (name === null) return;
+  addSetup(name, [...from.panels], `Saved “${name}” as a copy of ${quoted(from)}. Panel changes now go to “${name}”.`);
+});
+$('rename-setup').addEventListener('click', () => {
+  const setup = currentSetup(), name = askName('New name for this setup:', setup.name);
+  if (name === null || name === setup.name) return;
+  const old = setup.name;
+  setup.name = name;
+  commit(`Renamed “${old}” to “${name}”.`);
+});
+$('delete-setup').addEventListener('click', () => {
+  if (state.setups.length < 2) return;
+  const setup = currentSetup();
+  if (!window.confirm(`Delete ${quoted(setup)}? Its panel positions will be lost.`)) return;
+  state.setups.splice(state.current, 1);
+  state.current = Math.max(0, state.current - 1);
+  if (compareTarget === setup) compareTarget = null;
+  commit(`Deleted ${quoted(setup)}.`);
+});
+$('clear-panels').addEventListener('click', () => {
+  const setup = currentSetup();
+  if (!setup.panels.length) return;
+  setup.panels = [];
+  commit(`Removed all panels from ${quoted(setup)}.`);
+});
+
+function finishAuto(message) {
+  autoJob = null;
+  $('auto').disabled = false;
+  $('auto').replaceChildren('Auto-place panels');
+  if (message) $('status').textContent = message;
+  render();
 }
 $('auto').addEventListener('click', () => {
   const count = Math.max(1, Math.min(30, Math.round(Number($('panel-count').value)) || 6));
   $('panel-count').value = count;
-  if ((state.a.length || state.b.length) && !window.confirm('Replace the panels in both layouts with suggested placements?')) return;
-  const a = greedyPanels(state.tiles, count, null);
-  if (!a.placed.length) {
-    $('status').textContent = 'No panel spot changes the route without cutting off part of the maze. Draw hedges that leave loops with 5-ft gaps, then try again.';
-    return;
-  }
-  const b = greedyPanels(state.tiles, count, new Set(a.result.route));
-  state.a = a.placed;
-  state.b = b.placed;
-  const fewer = Math.min(a.placed.length, b.placed.length) < count
-    ? ' Fewer panels were placed where extra panels wouldn’t change the route.' : '';
-  commit(`Placed ${a.placed.length} panel${a.placed.length === 1 ? '' : 's'} in A (shortest route ${a.result.feet} ft) and ${b.placed.length} in B (shortest route ${b.result.feet} ft).${fewer}`);
+  const setup = currentSetup();
+  if (setup.panels.length && !window.confirm(`Replace the panels in ${quoted(setup)} with suggested placements? To keep them, choose “Save as new setup” first.`)) return;
+  cancelTasks();
+  pending.clear();
+  const others = state.setups.filter(s => s !== setup && s.panels.length).map(s => s.panels);
+  const job = autoJob = { setup, tiles: state.tiles.map(Number).join('') };
+  $('auto').disabled = true;
+  $('auto').replaceChildren(spinnerLabel('Placing panels…'));
+  $('status').textContent = `Finding the best spots for ${plural(count, 'panel')}…`;
+  runTask('auto', [state.tiles.slice(), count, others]).then(found => {
+    if (autoJob !== job) return;
+    if (currentSetup() !== job.setup || state.tiles.map(Number).join('') !== job.tiles) {
+      finishAuto('The maze or setup changed while panels were being placed. Run Auto-place panels again.');
+      return;
+    }
+    if (!found.placed.length) {
+      finishAuto('No panel spot changes the route without cutting off part of the maze. Draw hedges that leave loops with 5-ft gaps, then try again.');
+      return;
+    }
+    job.setup.panels = found.placed;
+    finishAuto(null);
+    const fewer = found.placed.length < count ? ' Fewer panels were placed because extra panels wouldn’t change the route.' : '';
+    const different = others.length ? ' The route avoids the walkways your other setups use where it can.' : '';
+    commit(`Placed ${plural(found.placed.length, 'panel')} in ${quoted(job.setup)}; the shortest route is now ${found.feet} ft.${different}${fewer}`);
+  });
+  render();
 });
+
 document.querySelectorAll('[data-design]').forEach(button => button.addEventListener('click', () => {
   const design = button.dataset.design;
   if (design === store.design) return;
   store.design = design;
   state = store.designs[design];
+  compareTarget = null;
   if (state.tiles.every((walkway, i) => !inside(i) || walkway)) $('mode').value = 'trace';
   commit(`Switched to ${DESIGNS[design]}.`);
 }));
 $('copy-sketch').addEventListener('click', () => {
-  if (!window.confirm('Replace the custom drawing with a copy of the hedges from My sketch? Panels in the custom drawing will be removed.')) return;
-  state = store.designs.custom = { tiles: store.designs.sketch.tiles.slice(), a: [], b: [] };
+  if (!window.confirm('Replace the custom drawing with a copy of the hedges from My sketch? The custom drawing’s setups will be removed.')) return;
+  state = store.designs.custom = { tiles: store.designs.sketch.tiles.slice(), setups: [{ name: 'Setup 1', panels: [] }], current: 0 };
+  compareTarget = null;
   commit('Copied the hedges from My sketch into the custom drawing.');
 });
 
@@ -731,11 +1009,11 @@ function findProposals(tiles, panels, sites) {
 }
 $('suggest').addEventListener('click', () => {
   const sites = gateSites(state.tiles);
-  proposals = findProposals(state.tiles, state.a, sites);
+  proposals = findProposals(state.tiles, currentSetup().panels, sites);
   $('proposals').hidden = proposals.length === 0;
   $('options').replaceChildren();
   if (!proposals.length) {
-    $('status').textContent = 'No single panel placement or swap from layout A changes the shortest route while keeping every path reachable.';
+    $('status').textContent = `No single panel placement or move in ${quoted(currentSetup())} changes the shortest route while keeping every walkway reachable.`;
     return;
   }
   proposals.forEach(({ from, to, result }, i) => {
@@ -745,34 +1023,27 @@ $('suggest').addEventListener('click', () => {
     option.textContent = `${action} · ${result.feet} ft${store.design !== 'sketch' ? '' : result.clearing ? ' · via clearing' : ' · bypasses clearing'}`;
     $('options').append(option);
   });
-  $('status').textContent = 'These suggestions start from layout A and keep all walkable areas connected.';
+  $('status').textContent = `These changes to ${quoted(currentSetup())} each give a different shortest route and keep every walkway reachable.`;
   $('options').focus();
 });
 $('use').addEventListener('click', () => {
   const selected = proposals[Number($('options').value)];
   if (!selected) return;
-  state.b = selected.next;
-  commit('Applied the suggested panel configuration to layout B.');
+  const from = currentSetup(), name = `${from.name} (variation)`.slice(0, NAME_LIMIT);
+  addSetup(name, selected.next, `Saved the suggestion as “${name}”, compared with ${quoted(from)}.`);
   $('suggest').focus();
-});
-$('copy').addEventListener('click', () => {
-  state.b = [...state.a];
-  commit('Copied panel positions from A to B.');
-});
-for (const key of KEYS) $(`clear-${key}`).addEventListener('click', () => {
-  state[key] = [];
-  commit(`Removed all panels from layout ${name(key)}.`);
 });
 $('reset').addEventListener('click', () => {
   const sketch = store.design === 'sketch';
   if (!window.confirm(sketch
-    ? 'Restore the traced sketch and the example panel placement?'
-    : 'Clear the custom drawing back to an open field? This removes its hedges and panels.')) return;
+    ? 'Restore the traced sketch? This also resets its setups to the two examples.'
+    : 'Clear the custom drawing back to an open field? This removes its hedges and setups.')) return;
   state = store.designs[store.design] = initial(store.design);
-  commit(sketch ? 'Restored the original sketch and the example panel placement.' : 'Cleared the custom drawing.');
+  compareTarget = null;
+  commit(sketch ? 'Restored the original sketch and its example setups.' : 'Cleared the custom drawing.');
 });
-$('mode').addEventListener('change', render);
-$('routes').addEventListener('change', render);
+$('mode').addEventListener('change', () => render());
+$('routes').addEventListener('change', () => render());
 render();
 </script>
 </body>
