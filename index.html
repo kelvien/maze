@@ -71,11 +71,8 @@
   .chip i { width: 14px; height: 4px; border-radius: 2px; }
   footer { margin-top: 12px; }
   .setupbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
-  .setupbar + .setupbar { margin-top: 8px; }
   .setupbar select { max-width: 100%; }
   #setup { font-weight: 650; }
-  .compare { margin-top: 8px; font-size: .88rem; min-height: 1.4em; }
-  .compare:empty { min-height: 0; margin: 0; }
   .loading { display: inline-flex; align-items: center; gap: 8px; }
   .spinner { flex: none; width: 14px; height: 14px; border: 2px solid #c9d5c9; border-top-color: var(--hedge); border-radius: 50%; animation: spin .8s linear infinite; }
   .primary .spinner { border-color: #ffffff60; border-top-color: white; }
@@ -155,13 +152,8 @@
       <button type="button" class="action" id="delete-setup">Delete</button>
       <button type="button" class="action" id="clear-panels">Clear panels</button>
     </div>
-    <div class="setupbar">
-      <label for="compare-with">Compare with</label>
-      <select id="compare-with"></select>
-    </div>
     <p class="info" id="setup-help">A setup is one arrangement of movable panels. Hedges are shared by every setup.</p>
     <p class="metrics" id="metrics"></p>
-    <p class="compare" id="compare" aria-live="polite"></p>
     <div class="routes" id="route-chips" role="group" aria-label="Routes"></div>
     <div class="map" id="map" role="group" aria-label="Maze"></div>
     <p class="panels" id="panels"></p>
@@ -488,7 +480,7 @@ function load() {
   }
 }
 let store = load(), state = store.designs[store.design], proposals = [];
-let tileFocus = SIZE + 1, focused = null, compareTarget = null;
+let tileFocus = SIZE + 1, focused = null;
 const currentSetup = () => state.setups[state.current];
 function save() {
   try {
@@ -730,7 +722,7 @@ function renderRoutes(result) {
 const pathCount = result => `${result.capped ? 'More than ' : ''}${plural(result.paths, 'possible path')}`;
 const placedList = (panels, sites) => (panels.length ? panels.map(id => sites.get(id).label).join(', ') : 'none');
 function renderSetups() {
-  const setupSelect = $('setup'), compareSelect = $('compare-with');
+  const setupSelect = $('setup');
   setupSelect.replaceChildren(...state.setups.map((setup, k) => {
     const option = document.createElement('option');
     option.value = k;
@@ -738,51 +730,7 @@ function renderSetups() {
     return option;
   }));
   setupSelect.value = state.current;
-  if (!state.setups.includes(compareTarget) || compareTarget === currentSetup()) compareTarget = null;
-  const none = document.createElement('option');
-  none.value = '';
-  none.textContent = state.setups.length > 1 ? 'Nothing' : 'Nothing (save another setup first)';
-  compareSelect.replaceChildren(none, ...state.setups.flatMap((setup, k) => {
-    if (k === state.current) return [];
-    const option = document.createElement('option');
-    option.value = k;
-    option.textContent = setup.name;
-    return [option];
-  }));
-  compareSelect.value = compareTarget ? state.setups.indexOf(compareTarget) : '';
-  compareSelect.disabled = state.setups.length < 2;
   $('delete-setup').disabled = state.setups.length < 2;
-}
-function renderComparison(result, sites) {
-  const box = $('compare');
-  box.replaceChildren();
-  if (!compareTarget) return;
-  const other = request(state.tiles, compareTarget.panels);
-  if (!result || !other) {
-    box.append(spinnerLabel(`Comparing with ${quoted(compareTarget)}…`));
-    return;
-  }
-  const mine = new Set(currentSetup().panels), theirs = new Set(compareTarget.panels);
-  const added = [...mine].filter(id => !theirs.has(id)), removed = [...theirs].filter(id => !mine.has(id));
-  const parts = [];
-  if (result.feet === null || other.feet === null) parts.push('one setup has no route to the exit');
-  else {
-    const delta = result.feet - other.feet;
-    parts.push(delta ? `shortest route ${Math.abs(delta)} ft ${delta > 0 ? 'longer' : 'shorter'} (${result.feet} vs ${other.feet} ft)`
-      : result.route.join() === other.route.join() ? `same shortest route (${result.feet} ft)` : `different shortest route, same length (${result.feet} ft)`);
-    const diff = result.paths - other.paths;
-    parts.push(result.capped || other.capped ? `${pathCount(result)} vs ${pathCount(other)}`
-      : diff ? `${Math.abs(diff).toLocaleString()} ${diff > 0 ? 'more' : 'fewer'} possible paths (${result.paths.toLocaleString()} vs ${other.paths.toLocaleString()})`
-      : `same number of possible paths (${result.paths.toLocaleString()})`);
-  }
-  if (!added.length && !removed.length) parts.push('same panels');
-  else {
-    if (added.length) parts.push(`panel${added.length === 1 ? '' : 's'} added at ${placedList(added, sites)}`);
-    if (removed.length) parts.push(`panel${removed.length === 1 ? '' : 's'} removed from ${placedList(removed, sites)}`);
-  }
-  const label = document.createElement('strong');
-  label.textContent = `Compared with ${quoted(compareTarget)}: `;
-  box.append(label, `${parts.join(' · ')}.`);
 }
 function render() {
   wanted = new Set();
@@ -816,7 +764,6 @@ function render() {
     $('panels').textContent = `Open panel spots: ${tally('reroute')} reroute · ${tally('safe')} safe · ${tally('trap')} would cut off\nPanels placed (${setup.panels.length}): ${placedList(setup.panels, sites)}`;
   }
   renderSetups();
-  renderComparison(result, sites);
   const sketch = store.design === 'sketch';
   document.querySelectorAll('[data-design]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.design === store.design)));
   $('eyebrow').textContent = sketch ? 'Traced from your paper drawing' : 'Your custom drawing';
@@ -906,7 +853,6 @@ function askName(message, fallback) {
   return (answer.trim() || fallback).slice(0, NAME_LIMIT);
 }
 function addSetup(name, panels, message) {
-  compareTarget = currentSetup();
   state.setups.push({ name, panels });
   state.current = state.setups.length - 1;
   commit(message);
@@ -914,14 +860,8 @@ function addSetup(name, panels, message) {
 $('setup').addEventListener('change', () => {
   const next = Number($('setup').value);
   if (next === state.current) return;
-  compareTarget = currentSetup();
   state.current = next;
-  commit(`Showing ${quoted(currentSetup())}, compared with ${quoted(compareTarget)}.`);
-});
-$('compare-with').addEventListener('change', () => {
-  const value = $('compare-with').value;
-  compareTarget = value === '' ? null : state.setups[Number(value)];
-  render();
+  commit(`Showing ${quoted(currentSetup())}.`);
 });
 $('save-setup').addEventListener('click', () => {
   const from = currentSetup();
@@ -942,7 +882,6 @@ $('delete-setup').addEventListener('click', () => {
   if (!window.confirm(`Delete ${quoted(setup)}? Its panel positions will be lost.`)) return;
   state.setups.splice(state.current, 1);
   state.current = Math.max(0, state.current - 1);
-  if (compareTarget === setup) compareTarget = null;
   commit(`Deleted ${quoted(setup)}.`);
 });
 $('clear-panels').addEventListener('click', () => {
@@ -995,14 +934,12 @@ document.querySelectorAll('[data-design]').forEach(button => button.addEventList
   if (design === store.design) return;
   store.design = design;
   state = store.designs[design];
-  compareTarget = null;
   if (state.tiles.every((walkway, i) => !inside(i) || walkway)) $('mode').value = 'trace';
   commit(`Switched to ${DESIGNS[design]}.`);
 }));
 $('copy-sketch').addEventListener('click', () => {
   if (!window.confirm('Replace the custom drawing with a copy of the hedges from My sketch? The custom drawing’s setups will be removed.')) return;
   state = store.designs.custom = { tiles: store.designs.sketch.tiles.slice(), setups: [{ name: 'Setup 1', panels: [] }], current: 0 };
-  compareTarget = null;
   commit('Copied the hedges from My sketch into the custom drawing.');
 });
 
@@ -1044,7 +981,7 @@ $('use').addEventListener('click', () => {
   const selected = proposals[Number($('options').value)];
   if (!selected) return;
   const from = currentSetup(), name = `${from.name} (variation)`.slice(0, NAME_LIMIT);
-  addSetup(name, selected.next, `Saved the suggestion as “${name}”, compared with ${quoted(from)}.`);
+  addSetup(name, selected.next, `Saved the suggestion as “${name}”, based on ${quoted(from)}.`);
   $('suggest').focus();
 });
 $('reset').addEventListener('click', () => {
@@ -1053,7 +990,6 @@ $('reset').addEventListener('click', () => {
     ? 'Restore the traced sketch? This also resets its setups to the two examples.'
     : 'Clear the custom drawing back to an open field? This removes its hedges and setups.')) return;
   state = store.designs[store.design] = initial(store.design);
-  compareTarget = null;
   commit(sketch ? 'Restored the original sketch and its example setups.' : 'Cleared the custom drawing.');
 });
 // Share links carry one maze (its hedges and every setup) in the URL after #maze=, so they work
@@ -1118,7 +1054,6 @@ $('shared-open').addEventListener('click', () => {
   store.designs[design] = data;
   store.design = design;
   state = data;
-  compareTarget = null;
   $('mode').value = 'panels';
   $('shared').hidden = true;
   clearShareHash();
