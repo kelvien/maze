@@ -47,16 +47,27 @@
   .gate.horizontal { width: 4.7%; height: 3.5%; }
   .gate.vertical { height: 4.7%; width: 3.5%; }
   .gate::before { content: ""; display: block; width: 6px; height: 6px; border-radius: 50%; border: 1px solid white; background: #654b32; }
+  .gate.safe::before { width: 4px; height: 4px; opacity: .75; border-width: .5px; }
+  .gate.reroute::before { width: 9px; height: 9px; background: #c2410c; border: 2px solid white; box-shadow: 0 0 0 1px #7c2d12; }
+  .gate.trap::before { width: 7px; height: 7px; background: transparent; border: 1.5px dashed #7a2e10; }
   .gate.closed::before { background: var(--panel); border-width: 0; border-radius: 0; }
   .gate.closed.horizontal::before { width: 100%; height: 4px; }
   .gate.closed.vertical::before { height: 100%; width: 4px; }
   .gate:hover, .gate:focus-visible { background: #ffffff70; outline: 2px solid #9b471f; z-index: 1; }
-  .hit.tiles { display: grid; grid-template: repeat(20, 1fr) / repeat(20, 1fr); }
+  .hit.tiles { display: grid; grid-template: repeat(20, 1fr) / repeat(20, 1fr); touch-action: none; }
+  .designs { display: inline-flex; border: 1px solid #819989; border-radius: 9px; overflow: hidden; margin-bottom: 12px; }
+  .designs button { border: 0; background: white; padding: 7px 16px; font-weight: 650; }
+  .designs button[aria-pressed="true"] { background: var(--hedge); color: white; }
+  .designs button + button { border-left: 1px solid #819989; }
+  .count { width: 4.2em; border: 1px solid #819989; border-radius: 7px; padding: 5px 6px; font: inherit; }
+  .key.reroute { background: #c2410c; border-radius: 50%; border-color: #7c2d12; }
+  .key.safe { background: #654b32; border-radius: 50%; }
+  .key.trap { background: var(--path); border: 1.5px dashed #7a2e10; border-radius: 50%; }
   .tile { border: 0; background: transparent; padding: 0; min-width: 0; min-height: 0; }
   .tile:hover:not(:disabled), .tile:focus-visible { outline: 2px solid #9b471f; outline-offset: -2px; background: #ffffff60; }
   .metrics { min-height: 2.65em; margin-top: 4px; }
   .warning { color: #8a3718; font-weight: 650; }
-  .panels { margin-top: 8px; }
+  .panels { margin-top: 8px; white-space: pre-line; }
   .routes { display: flex; flex-wrap: wrap; gap: 6px; min-height: 1.9em; margin-top: 6px; font-size: .8rem; }
   .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #b4c3b6; border-radius: 999px; background: white; padding: 2px 9px; }
   .chip[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); font-weight: 650; }
@@ -68,16 +79,24 @@
 <body>
 <main>
   <header>
-    <p class="eyebrow">Traced from your paper drawing</p>
+    <p class="eyebrow" id="eyebrow">Traced from your paper drawing</p>
     <h1>Living Maze Planner</h1>
     <p class="subtitle">100 × 100 ft · 5-ft grid · 5-ft-tall hedges</p>
   </header>
+  <div class="designs" role="group" aria-label="Design">
+    <button type="button" data-design="sketch">My sketch</button>
+    <button type="button" data-design="custom">Custom drawing</button>
+  </div>
   <section class="controls" aria-label="Design controls">
     <div class="toolbar">
       <label for="mode"><strong>Edit</strong></label>
-      <select id="mode"><option value="panels">Panel positions</option><option value="trace">Hedges and paths</option></select>
-      <button type="button" class="action primary" id="suggest">Suggest panels for B</button>
+      <select id="mode"><option value="panels">Panel positions</option><option value="trace">Draw hedges</option></select>
+      <label for="panel-count">Panels</label>
+      <input class="count" id="panel-count" type="number" min="1" max="30" value="6">
+      <button type="button" class="action primary" id="auto">Auto-place panels</button>
+      <button type="button" class="action" id="suggest">Suggest a panel move</button>
       <button type="button" class="action" id="copy">Copy A to B</button>
+      <button type="button" class="action" id="copy-sketch" hidden>Start from my sketch</button>
       <button type="button" class="action" id="reset">Restore sketch</button>
       <label for="routes"><strong>Routes</strong></label>
       <select id="routes">
@@ -96,7 +115,10 @@
   </section>
   <div class="legend" aria-label="Map legend">
     <span><i class="key hedge"></i> Hedge</span><span><i class="key path"></i> Walkway</span>
-    <span><i class="key slot">•</i> Possible panel position</span><span><i class="key closed">━</i> Panel in place</span>
+    <span><i class="key reroute"></i> Panel spot: reroutes visitors</span>
+    <span><i class="key safe"></i> Panel spot: safe, same route</span>
+    <span><i class="key trap"></i> Panel spot: would cut off part of the maze</span>
+    <span><i class="key closed">━</i> Panel in place</span>
     <span><i class="key route"></i> Route (one color per path)</span><span><b>S</b> Entrance · <b>E</b> Exit</span>
   </div>
   <section class="comparison" aria-label="Layout comparison">
@@ -116,13 +138,13 @@
     </article>
   </section>
   <p id="verdict" aria-live="polite"></p>
-  <footer>Each square represents 5 × 5 ft. The dashed outline marks the central clearing; routes treat its openings as two-way. A path is a walk from entrance to exit that never returns to a spot it has already passed; the open clearing counts as one spot, so wandering inside it doesn’t create new paths. The maps draw up to eight of the most distinct routes; each covers at least a third of its length on walkway the others don’t, so small detours around a single hedge block aren’t drawn separately. Panel positions are concept locations between hedge faces, not verified mounting points or emergency exits. Keep required exits clear and reconfigure only when the maze is empty.</footer>
+  <footer>Each square represents 5 × 5 ft. Panels fit in 5-ft gaps with hedge on both sides. In My sketch, the dashed outline marks the central clearing. A path is a walk from entrance to exit that never returns to a spot it has already passed; open areas (any 2 × 2 block of walkway) count as one spot, so wandering inside it doesn’t create new paths. The maps draw up to eight of the most distinct routes; each covers at least a third of its length on walkway the others don’t, so small detours around a single hedge block aren’t drawn separately. Panel positions are concept locations between hedge faces, not verified mounting points or emergency exits. Keep required exits clear and reconfigure only when the maze is empty.</footer>
 </main>
 <script>
 'use strict';
 const SIZE = 20, CELL = 5, COUNT = SIZE * SIZE;
 const START = 19 * SIZE + 1, EXIT = SIZE + 19;
-const STORE = 'living-maze-sketch-planner-v1';
+const STORE = 'living-maze-planner-v2', LEGACY_STORE = 'living-maze-sketch-planner-v1';
 const TRACE = [
   '####################',
   '#..................E',
@@ -157,16 +179,18 @@ const adjacent = Array.from({ length: COUNT }, (_, i) => [
 ].filter(j => j >= 0 && j < COUNT));
 const idOf = (a, b) => `${Math.min(a, b)}:${Math.max(a, b)}`;
 
+// A panel fits across the boundary between two walkway squares when each end of the 5-ft panel
+// meets hedge (the gap is closed off on both sides), e.g. a gap in a hedge row or a narrow corridor.
 function gateSites(tiles) {
   const sites = new Map();
   for (let a = 0; a < COUNT; a++) {
     if (!inside(a) || !tiles[a]) continue;
     const options = [
-      { b: a + 1, flanks: [a - SIZE, a - SIZE + 1, a + SIZE, a + SIZE + 1], vertical: true },
-      { b: a + SIZE, flanks: [a - 1, a + 1, a + SIZE - 1, a + SIZE + 1], vertical: false }
+      { b: a + 1, ends: [[a - SIZE, a - SIZE + 1], [a + SIZE, a + SIZE + 1]], vertical: true },
+      { b: a + SIZE, ends: [[a - 1, a + SIZE - 1], [a + 1, a + SIZE + 1]], vertical: false }
     ];
-    for (const { b, flanks, vertical } of options) {
-      if (!inside(b) || !tiles[b] || flanks.some(i => tiles[i])) continue;
+    for (const { b, ends, vertical } of options) {
+      if (!inside(b) || !tiles[b] || ends.some(([p, q]) => tiles[p] && tiles[q])) continue;
       const id = idOf(a, b);
       sites.set(id, { id, a, b, vertical, label: `${coordinate(a)}–${coordinate(b)}` });
     }
@@ -325,35 +349,45 @@ function countPaths(tiles, panels) {
   return { count, capped };
 }
 
-function initial() {
+const DESIGNS = { sketch: 'My sketch', custom: 'Custom drawing' };
+function initial(design = 'sketch') {
+  if (design === 'custom') return { tiles: Array.from({ length: COUNT }, (_, i) => inside(i) || i === START || i === EXIT), a: [], b: [] };
   return { tiles: Array.from(TRACE, char => char !== '#'), a: [], b: [idOf(54, 74)] };
 }
 function notice(text) {
   $('storage').hidden = false;
   $('storage').textContent = text;
 }
+function validDesign(data) {
+  if (!Array.isArray(data?.tiles) || data.tiles.length !== COUNT || !data.tiles.every((tile, i) =>
+    typeof tile === 'boolean' && (inside(i) || tile === (i === START || i === EXIT)))) return false;
+  const sites = gateSites(data.tiles);
+  return KEYS.every(key => Array.isArray(data[key]) && data[key].every(id => sites.has(id))
+    && new Set(data[key]).size === data[key].length);
+}
 function load() {
+  const fresh = { design: 'sketch', designs: { sketch: initial('sketch'), custom: initial('custom') } };
   try {
     const raw = localStorage.getItem(STORE);
-    if (!raw) return initial();
-    const data = JSON.parse(raw);
-    if (!Array.isArray(data?.tiles) || data.tiles.length !== COUNT || !data.tiles.every((tile, i) =>
-      typeof tile === 'boolean' && (inside(i) || tile === (i === START || i === EXIT)))) throw new Error('Invalid tiles');
-    const sites = gateSites(data.tiles);
-    if (!KEYS.every(key => Array.isArray(data[key]) && data[key].every(id => sites.has(id))
-      && new Set(data[key]).size === data[key].length)) throw new Error('Invalid panel positions');
-    return data;
+    if (raw) {
+      const data = JSON.parse(raw);
+      if (!Object.hasOwn(DESIGNS, data?.design) || !Object.keys(DESIGNS).every(d => validDesign(data.designs?.[d]))) throw new Error('Invalid designs');
+      return data;
+    }
+    const legacy = JSON.parse(localStorage.getItem(LEGACY_STORE));
+    if (validDesign(legacy)) fresh.designs.sketch = { tiles: legacy.tiles, a: legacy.a, b: legacy.b };
+    return fresh;
   } catch {
-    notice('Could not load the saved design. Showing the original sketch.');
-    return initial();
+    notice('Could not load the saved designs. Showing the originals.');
+    return fresh;
   }
 }
-let state = load(), proposals = [];
+let store = load(), state = store.designs[store.design], proposals = [];
 const tileFocus = { a: SIZE + 1, b: SIZE + 1 };
 const focused = { a: null, b: null };
 function save() {
   try {
-    localStorage.setItem(STORE, JSON.stringify(state));
+    localStorage.setItem(STORE, JSON.stringify(store));
     $('storage').hidden = true;
   } catch {
     notice('This browser could not save the design. Keep the page open to retain edits.');
@@ -384,13 +418,14 @@ function paintMap(key, result, sites) {
   const hit = document.createElement('div');
   hit.className = 'hit';
   state.tiles.forEach((walkable, i) => {
-    if (walkable) ink.append(svg('rect', { x: col(i) * CELL, y: row(i) * CELL, width: CELL, height: CELL, fill: 'var(--path)' }));
+    ink.append(svg('rect', { x: col(i) * CELL, y: row(i) * CELL, width: CELL, height: CELL,
+      fill: walkable ? 'var(--path)' : 'none', 'data-tile': i }));
   });
   ink.append(svg('path', {
     d: Array.from({ length: SIZE - 1 }, (_, i) => `M${(i + 1) * CELL},0v100 M0,${(i + 1) * CELL}h100`).join(' '),
     stroke: '#20352a', 'stroke-width': '.12', opacity: '.32'
   }));
-  ink.append(svg('rect', { x: 40.5, y: 40.5, width: 19, height: 19, rx: 1,
+  if (store.design === 'sketch') ink.append(svg('rect', { x: 40.5, y: 40.5, width: 19, height: 19, rx: 1,
     fill: 'none', stroke: '#6f5e41', 'stroke-width': '.35', 'stroke-dasharray': '1 1' }));
   const shown = visibleRoutes(result);
   const focus = shown.length > 1 ? focused[key] : null;
@@ -421,7 +456,10 @@ function paintMap(key, result, sites) {
       button.disabled = !inside(i);
       button.tabIndex = i === tileFocus[key] ? 0 : -1;
       button.setAttribute('aria-label', `${coordinate(i)}: ${walkable ? 'path' : 'hedge'}`);
-      button.addEventListener('click', () => editTile(key, i));
+      button.addEventListener('click', event => {
+        // Mouse and touch painting is handled by the map's pointer events; this covers the keyboard.
+        if (event.detail === 0) editTile(key, i);
+      });
       button.addEventListener('keydown', event => {
         const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -SIZE, ArrowDown: SIZE }[event.key];
         if (step === undefined) return;
@@ -447,15 +485,17 @@ function paintMap(key, result, sites) {
     for (const { id, a, b, vertical, label } of sites.values()) {
       const button = document.createElement('button');
       const active = state[key].includes(id);
+      const kind = active ? 'closed' : result.siteKinds.get(id);
       const [ax, ay] = center(a), [bx, by] = center(b);
+      const meaning = { closed: 'panel in place', reroute: 'reroutes visitors', safe: 'safe, same route', trap: 'would cut off part of the maze' }[kind];
       button.type = 'button';
-      button.className = `gate ${vertical ? 'vertical' : 'horizontal'}${active ? ' closed' : ''}`;
+      button.className = `gate ${vertical ? 'vertical' : 'horizontal'} ${kind}`;
       button.dataset.gate = id;
       button.style.left = `${(ax + bx) / 2}%`;
       button.style.top = `${(ay + by) / 2}%`;
-      button.setAttribute('aria-label', `Panel at ${label}`);
+      button.setAttribute('aria-label', `Panel spot ${label}: ${meaning}`);
       button.setAttribute('aria-pressed', String(active));
-      button.title = `${active ? 'Remove' : 'Place'} panel at ${label}`;
+      button.title = `${label}: ${meaning}. Click to ${active ? 'remove' : 'place'} a panel.`;
       button.addEventListener('click', () => editPanel(key, id, label));
       hit.append(button);
     }
@@ -495,6 +535,14 @@ function analyze(key) {
     const result = trace(state.tiles, state[key]);
     Object.assign(result, routeOptions(state.tiles, state[key], result.route));
     const { count, capped } = countPaths(state.tiles, state[key]);
+    if (!capped && count < result.routes.length) result.routes = result.routes.slice(0, count);
+    result.siteKinds = new Map();
+    for (const id of gateSites(state.tiles).keys()) {
+      if (state[key].includes(id)) continue;
+      const test = trace(state.tiles, [...state[key], id]);
+      const cuts = test.isolated > result.isolated || (test.feet === null && result.feet !== null);
+      result.siteKinds.set(id, cuts ? 'trap' : test.route.join() === result.route.join() ? 'safe' : 'reroute');
+    }
     analysisCache[key] = { signature, result: Object.assign(result, { paths: count, capped }) };
   }
   return analysisCache[key].result;
@@ -509,18 +557,20 @@ function render() {
     renderRoutes(key, result);
     const metrics = $(`metrics-${key}`);
     const isolated = result.isolated ? `${result.isolated} path tile${result.isolated === 1 ? '' : 's'} cut off` : 'All paths reachable';
-    const clearing = result.clearing ? 'shortest goes via clearing' : 'shortest bypasses clearing';
+    const clearing = store.design !== 'sketch' ? '' : result.clearing ? ' · shortest goes via clearing' : ' · shortest bypasses clearing';
     const shown = `${result.routes.length} most distinct shown`;
     metrics.replaceChildren();
     if (result.feet === null) metrics.append('No route to the exit');
     else {
       const strong = document.createElement('strong');
       strong.textContent = pathCount(result);
-      metrics.append(strong, ` · ${shown} · ${clearing}`);
+      metrics.append(strong, ` · ${shown}${clearing}`);
     }
     metrics.append(` · ${isolated}`);
     metrics.classList.toggle('warning', Boolean(result.isolated) || result.feet === null);
-    $(`panels-${key}`).textContent = `Panels: ${state[key].length ? state[key].map(id => sites.get(id).label).join(', ') : 'none'}`;
+    const kinds = [...result.siteKinds.values()], tally = kind => kinds.filter(k => k === kind).length;
+    const placed = state[key].length ? state[key].map(id => sites.get(id).label).join(', ') : 'none';
+    $(`panels-${key}`).textContent = `Open panel spots: ${tally('reroute')} reroute · ${tally('safe')} safe · ${tally('trap')} would cut off\nPanels placed (${state[key].length}): ${placed}`;
     return result;
   });
   const delta = b.feet - a.feet;
@@ -534,9 +584,14 @@ function render() {
     }
   }
   $('verdict').textContent = verdict;
+  const sketch = store.design === 'sketch';
+  document.querySelectorAll('[data-design]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.design === store.design)));
+  $('eyebrow').textContent = sketch ? 'Traced from your paper drawing' : 'Your custom drawing';
+  $('reset').textContent = sketch ? 'Restore sketch' : 'Clear drawing';
+  $('copy-sketch').hidden = sketch;
   $('instructions').textContent = $('mode').value === 'panels'
-    ? 'Click a dot to place a panel, or click a solid bar to remove it. Panels are independent in A and B.'
-    : 'Click an interior square to switch between hedge and path in both maps. Use arrow keys to move between squares. The boundary is fixed.';
+    ? 'Click a dot to place a panel, or click a solid bar to remove it. Panels are independent in A and B. Orange dots reroute visitors; dashed dots would cut off part of the maze.'
+    : 'Click or drag across squares to paint hedges. Start a drag on a hedge to erase back to walkway. Changes apply to both A and B. Keyboard: arrow keys to move, Enter to switch a square.';
 }
 function commit(message) {
   focused.a = focused.b = null;
@@ -551,17 +606,113 @@ function editPanel(key, id, label) {
   commit(`${placed ? 'Removed' : 'Placed'} panel at ${label} in layout ${name(key)}.`);
   $(`map-${key}`).querySelector(`[data-gate="${id}"]`)?.focus();
 }
+function finishTiles(changed, walkway) {
+  const sites = gateSites(state.tiles);
+  const before = state.a.length + state.b.length;
+  for (const layout of KEYS) state[layout] = state[layout].filter(id => sites.has(id));
+  const removed = before - state.a.length - state.b.length;
+  const what = changed.size === 1
+    ? `${coordinate([...changed][0])} is now ${walkway ? 'walkway' : 'hedge'}`
+    : `Painted ${changed.size} squares as ${walkway ? 'walkway' : 'hedge'}`;
+  commit(removed ? `${what}. Removed ${removed} panel placement${removed === 1 ? '' : 's'} that no longer fit.` : `${what}.`);
+}
 function editTile(key, i) {
   tileFocus[key] = i;
   state.tiles[i] = !state.tiles[i];
-  const sites = gateSites(state.tiles);
-  const oldCount = state.a.length + state.b.length;
-  for (const layout of KEYS) state[layout] = state[layout].filter(id => sites.has(id));
-  const removed = oldCount - state.a.length - state.b.length;
-  const status = `${coordinate(i)} is now ${state.tiles[i] ? 'a path' : 'a hedge'} in both layouts.`;
-  commit(removed ? `${status} Removed ${removed} panel placement${removed === 1 ? '' : 's'} that no longer fit.` : status);
+  finishTiles(new Set([i]), state.tiles[i]);
   $(`map-${key}`).querySelector('.tile[tabindex="0"]')?.focus();
 }
+
+let painting = null;
+function tileAt(key, event) {
+  const box = $(`map-${key}`).getBoundingClientRect();
+  const c = Math.floor((event.clientX - box.left) / box.width * SIZE);
+  const r = Math.floor((event.clientY - box.top) / box.height * SIZE);
+  return r >= 0 && r < SIZE && c >= 0 && c < SIZE ? r * SIZE + c : -1;
+}
+function paintTile(i) {
+  if (i < 0 || !inside(i) || state.tiles[i] === painting.walkway) return;
+  state.tiles[i] = painting.walkway;
+  painting.changed.add(i);
+  for (const key of KEYS) {
+    $(`map-${key}`).querySelector(`rect[data-tile="${i}"]`)?.setAttribute('fill', painting.walkway ? 'var(--path)' : 'none');
+  }
+}
+for (const key of KEYS) {
+  const map = $(`map-${key}`);
+  map.addEventListener('pointerdown', event => {
+    if ($('mode').value !== 'trace' || event.button !== 0) return;
+    const i = tileAt(key, event);
+    if (i < 0 || !inside(i)) return;
+    event.preventDefault();
+    painting = { key, walkway: !state.tiles[i], changed: new Set() };
+    tileFocus[key] = i;
+    map.setPointerCapture(event.pointerId);
+    paintTile(i);
+  });
+  map.addEventListener('pointermove', event => {
+    if (painting?.key === key) paintTile(tileAt(key, event));
+  });
+  const finish = () => {
+    if (painting?.key !== key) return;
+    const { changed, walkway } = painting;
+    painting = null;
+    if (changed.size) finishTiles(changed, walkway);
+  };
+  map.addEventListener('pointerup', finish);
+  map.addEventListener('pointercancel', finish);
+}
+
+// Adds panels one at a time, each time choosing the spot that most lengthens the route (or, when
+// `avoid` is given, steers it away from those tiles) without cutting off any part of the maze.
+function greedyPanels(tiles, count, avoid) {
+  const sites = [...gateSites(tiles).keys()], base = trace(tiles, []), placed = [];
+  let current = base;
+  for (let n = 0; n < count; n++) {
+    let best = null;
+    for (const id of sites) {
+      if (placed.includes(id)) continue;
+      const test = trace(tiles, [...placed, id]);
+      if (test.feet === null || test.isolated > base.isolated || test.route.join() === current.route.join()) continue;
+      const fresh = avoid ? test.route.filter(t => !avoid.has(t)).length : 0;
+      const score = test.feet + fresh * CELL * 2;
+      if (!best || score > best.score) best = { id, test, score };
+    }
+    if (!best) break;
+    placed.push(best.id);
+    current = best.test;
+  }
+  return { placed, result: current };
+}
+$('auto').addEventListener('click', () => {
+  const count = Math.max(1, Math.min(30, Math.round(Number($('panel-count').value)) || 6));
+  $('panel-count').value = count;
+  if ((state.a.length || state.b.length) && !window.confirm('Replace the panels in both layouts with suggested placements?')) return;
+  const a = greedyPanels(state.tiles, count, null);
+  if (!a.placed.length) {
+    $('status').textContent = 'No panel spot changes the route without cutting off part of the maze. Draw hedges that leave loops with 5-ft gaps, then try again.';
+    return;
+  }
+  const b = greedyPanels(state.tiles, count, new Set(a.result.route));
+  state.a = a.placed;
+  state.b = b.placed;
+  const fewer = Math.min(a.placed.length, b.placed.length) < count
+    ? ' Fewer panels were placed where extra panels wouldn’t change the route.' : '';
+  commit(`Placed ${a.placed.length} panel${a.placed.length === 1 ? '' : 's'} in A (shortest route ${a.result.feet} ft) and ${b.placed.length} in B (shortest route ${b.result.feet} ft).${fewer}`);
+});
+document.querySelectorAll('[data-design]').forEach(button => button.addEventListener('click', () => {
+  const design = button.dataset.design;
+  if (design === store.design) return;
+  store.design = design;
+  state = store.designs[design];
+  if (state.tiles.every((walkway, i) => !inside(i) || walkway)) $('mode').value = 'trace';
+  commit(`Switched to ${DESIGNS[design]}.`);
+}));
+$('copy-sketch').addEventListener('click', () => {
+  if (!window.confirm('Replace the custom drawing with a copy of the hedges from My sketch? Panels in the custom drawing will be removed.')) return;
+  state = store.designs.custom = { tiles: store.designs.sketch.tiles.slice(), a: [], b: [] };
+  commit('Copied the hedges from My sketch into the custom drawing.');
+});
 
 function findProposals(tiles, panels, sites) {
   const original = trace(tiles, panels), out = [];
@@ -591,7 +742,7 @@ $('suggest').addEventListener('click', () => {
     const option = document.createElement('option');
     option.value = i;
     const action = from ? `Move ${sites.get(from).label} → ${sites.get(to).label}` : `Place at ${sites.get(to).label}`;
-    option.textContent = `${action} · ${result.feet} ft · ${result.clearing ? 'via clearing' : 'bypasses clearing'}`;
+    option.textContent = `${action} · ${result.feet} ft${store.design !== 'sketch' ? '' : result.clearing ? ' · via clearing' : ' · bypasses clearing'}`;
     $('options').append(option);
   });
   $('status').textContent = 'These suggestions start from layout A and keep all walkable areas connected.';
@@ -613,9 +764,12 @@ for (const key of KEYS) $(`clear-${key}`).addEventListener('click', () => {
   commit(`Removed all panels from layout ${name(key)}.`);
 });
 $('reset').addEventListener('click', () => {
-  if (!window.confirm('Restore the traced sketch and the example panel placement?')) return;
-  state = initial();
-  commit('Restored the original sketch and the example panel placement.');
+  const sketch = store.design === 'sketch';
+  if (!window.confirm(sketch
+    ? 'Restore the traced sketch and the example panel placement?'
+    : 'Clear the custom drawing back to an open field? This removes its hedges and panels.')) return;
+  state = store.designs[store.design] = initial(store.design);
+  commit(sketch ? 'Restored the original sketch and the example panel placement.' : 'Cleared the custom drawing.');
 });
 $('mode').addEventListener('change', render);
 $('routes').addEventListener('change', render);
