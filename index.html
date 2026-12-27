@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Living Maze — Sketch Planner</title>
+<style>
+  :root { color-scheme: light; --ink: #243b31; --muted: #486155; --paper: #f2f4ec; --line: #c9d5c9; --hedge: #2d6147; --path: #f7edd8; --panel: #8e3d18; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 1220px; margin: auto; padding: clamp(14px, 3vw, 40px); }
+  h1, h2, p { margin: 0; }
+  h1 { font: bold clamp(2rem, 5vw, 3.4rem)/1.1 Georgia, serif; }
+  h2 { font-size: 1.13rem; }
+  .eyebrow { color: var(--muted); font-size: .78rem; font-weight: 750; letter-spacing: .13em; text-transform: uppercase; margin-bottom: 6px; }
+  .subtitle { margin: 8px 0 18px; }
+  .controls, .card { background: white; border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  .toolbar, .legend, .cardhead, .suggestions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+  .cardhead { justify-content: space-between; }
+  button, select { font: inherit; color: inherit; cursor: pointer; }
+  .action, select { border: 1px solid #819989; border-radius: 7px; background: white; padding: 5px 9px; }
+  .primary { background: var(--hedge); color: white; border-color: var(--hedge); }
+  :focus-visible { outline: 3px solid #9b471f; outline-offset: 2px; }
+  .info, .metrics, .panels, footer { font-size: .88rem; color: var(--muted); }
+  .info, .suggestions { margin-top: 8px; }
+  #status:empty { display: none; }
+  .suggestions label { flex: 1 1 260px; min-width: 0; }
+  .suggestions select { max-width: 100%; }
+  [hidden] { display: none !important; }
+  .legend { margin: 12px 0; font-size: .83rem; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .key { width: 15px; height: 15px; border: 1px solid #52665a; border-radius: 3px; display: inline-grid; place-items: center; font: bold 12px/1 system-ui, sans-serif; }
+  .key.hedge { background: var(--hedge); }
+  .key.path { background: var(--path); }
+  .key.slot { background: var(--path); color: #654b32; }
+  .key.closed { background: var(--panel); color: white; }
+  .key.route { background: #086981; }
+  .comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 700px) { .comparison { grid-template-columns: 1fr; } }
+  .map { position: relative; width: 100%; aspect-ratio: 1; margin-top: 19px; margin-left: 18px; width: calc(100% - 18px); background: var(--hedge); isolation: isolate; }
+  .map svg, .hit { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .map svg { pointer-events: none; }
+  .axis { position: absolute; display: grid; text-align: center; color: var(--muted); font: 650 clamp(8px, 1.2vw, 12px)/1 system-ui, sans-serif; align-items: center; }
+  .axis.top { bottom: 100%; left: 0; width: 100%; height: 18px; grid-template-columns: repeat(20, 1fr); }
+  .axis.left { right: 100%; top: 0; height: 100%; width: 18px; grid-template-rows: repeat(20, 1fr); }
+  .gate { position: absolute; transform: translate(-50%, -50%); border: 0; background: transparent; padding: 0; display: grid; place-items: center; }
+  .gate.horizontal { width: 4.7%; height: 3.5%; }
+  .gate.vertical { height: 4.7%; width: 3.5%; }
+  .gate::before { content: ""; display: block; width: 6px; height: 6px; border-radius: 50%; border: 1px solid white; background: #654b32; }
+  .gate.closed::before { background: var(--panel); border-width: 0; border-radius: 0; }
+  .gate.closed.horizontal::before { width: 100%; height: 4px; }
+  .gate.closed.vertical::before { height: 100%; width: 4px; }
+  .gate:hover, .gate:focus-visible { background: #ffffff70; outline: 2px solid #9b471f; z-index: 1; }
+  .hit.tiles { display: grid; grid-template: repeat(20, 1fr) / repeat(20, 1fr); }
+  .tile { border: 0; background: transparent; padding: 0; min-width: 0; min-height: 0; }
+  .tile:hover:not(:disabled), .tile:focus-visible { outline: 2px solid #9b471f; outline-offset: -2px; background: #ffffff60; }
+  .metrics { min-height: 2.65em; margin-top: 4px; }
+  .warning { color: #8a3718; font-weight: 650; }
+  .panels { margin-top: 8px; }
+  .routes { display: flex; flex-wrap: wrap; gap: 6px; min-height: 1.9em; margin-top: 6px; font-size: .8rem; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #b4c3b6; border-radius: 999px; background: white; padding: 2px 9px; }
+  .chip[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); font-weight: 650; }
+  .chip i { width: 14px; height: 4px; border-radius: 2px; }
+  #verdict { margin: 12px 0; font-weight: 650; }
+  footer { margin-top: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">Traced from your paper drawing</p>
+    <h1>Living Maze Planner</h1>
+    <p class="subtitle">100 × 100 ft · 5-ft grid · 5-ft-tall hedges</p>
+  </header>
+  <section class="controls" aria-label="Design controls">
+    <div class="toolbar">
+      <label for="mode"><strong>Edit</strong></label>
+      <select id="mode"><option value="panels">Panel positions</option><option value="trace">Hedges and paths</option></select>
+      <button type="button" class="action primary" id="suggest">Suggest panels for B</button>
+      <button type="button" class="action" id="copy">Copy A to B</button>
+      <button type="button" class="action" id="reset">Restore sketch</button>
+      <label for="routes"><strong>Routes</strong></label>
+      <select id="routes">
+        <option value="all">All possible routes</option>
+        <option value="short">Shortest only</option>
+        <option value="none">Hide routes</option>
+      </select>
+    </div>
+    <p class="info" id="instructions"></p>
+    <div class="suggestions" id="proposals" hidden>
+      <label>Alternate layout <select id="options" aria-label="Suggested placements for layout B"></select></label>
+      <button type="button" class="action primary" id="use">Apply to B</button>
+    </div>
+    <p class="info" id="status" role="status"></p>
+    <p class="info warning" id="storage" hidden></p>
+  </section>
+  <div class="legend" aria-label="Map legend">
+    <span><i class="key hedge"></i> Hedge</span><span><i class="key path"></i> Walkway</span>
+    <span><i class="key slot">•</i> Possible panel position</span><span><i class="key closed">━</i> Panel in place</span>
+    <span><i class="key route"></i> Route (one color per path)</span><span><b>S</b> Entrance · <b>E</b> Exit</span>
+  </div>
+  <section class="comparison" aria-label="Layout comparison">
+    <article class="card">
+      <div class="cardhead"><h2>Layout A</h2><button type="button" class="action" id="clear-a">Clear panels</button></div>
+      <p class="metrics" id="metrics-a"></p>
+      <div class="routes" id="routes-a" role="group" aria-label="Layout A routes"></div>
+      <div class="map" id="map-a" role="group" aria-label="Layout A"></div>
+      <p class="panels" id="panels-a"></p>
+    </article>
+    <article class="card">
+      <div class="cardhead"><h2>Layout B</h2><button type="button" class="action" id="clear-b">Clear panels</button></div>
+      <p class="metrics" id="metrics-b"></p>
+      <div class="routes" id="routes-b" role="group" aria-label="Layout B routes"></div>
+      <div class="map" id="map-b" role="group" aria-label="Layout B"></div>
+      <p class="panels" id="panels-b"></p>
+    </article>
+  </section>
+  <p id="verdict" aria-live="polite"></p>
+  <footer>Each square represents 5 × 5 ft. The dashed outline marks the central clearing; routes treat its openings as two-way. A route is a walk from entrance to exit that never doubles back. Up to eight distinct routes are shown; each covers at least a third of its length on path no other route shown uses, so small detours around a single hedge block don’t count as new routes. Panel positions are concept locations between hedge faces, not verified mounting points or emergency exits. Keep required exits clear and reconfigure only when the maze is empty.</footer>
+</main>
+<script>
+'use strict';
+const SIZE = 20, CELL = 5, COUNT = SIZE * SIZE;
+const START = 19 * SIZE + 1, EXIT = SIZE + 19;
+const STORE = 'living-maze-sketch-planner-v1';
+const TRACE = [
+  '####################',
+  '#..................E',
+  '#.##.#.#.#.#.#.#.#.#',
+  '#....#.#.#.#.#.#.#.#',
+  '#.##.#.........#.#.#',
+  '#....##.######.#.#.#',
+  '#.##.#.........#.#.#',
+  '#....#.#####.#.#.#.#',
+  '#.####.#.....#.#.#.#',
+  '#......#....##.#.#.#',
+  '#.######....#......#',
+  '#.#.........#.######',
+  '#.#.#.#######......#',
+  '#.#.#.#.....###.##.#',
+  '#.#.....#.#........#',
+  '#.#.#####.#####.#.##',
+  '#...............#..#',
+  '####.####.########.#',
+  '#..................#',
+  '#S##################'
+].join('');
+const KEYS = ['a', 'b'];
+const $ = id => document.getElementById(id);
+const row = i => Math.floor(i / SIZE), col = i => i % SIZE;
+const column = i => String.fromCharCode(65 + i);
+const coordinate = i => `${column(col(i))}${row(i) + 1}`;
+const name = key => key.toUpperCase();
+const inside = i => row(i) > 0 && row(i) < SIZE - 1 && col(i) > 0 && col(i) < SIZE - 1;
+const adjacent = Array.from({ length: COUNT }, (_, i) => [
+  col(i) > 0 ? i - 1 : -1, col(i) < SIZE - 1 ? i + 1 : -1, i - SIZE, i + SIZE
+].filter(j => j >= 0 && j < COUNT));
+const idOf = (a, b) => `${Math.min(a, b)}:${Math.max(a, b)}`;
+
+function gateSites(tiles) {
+  const sites = new Map();
+  for (let a = 0; a < COUNT; a++) {
+    if (!inside(a) || !tiles[a]) continue;
+    const options = [
+      { b: a + 1, flanks: [a - SIZE, a - SIZE + 1, a + SIZE, a + SIZE + 1], vertical: true },
+      { b: a + SIZE, flanks: [a - 1, a + 1, a + SIZE - 1, a + SIZE + 1], vertical: false }
+    ];
+    for (const { b, flanks, vertical } of options) {
+      if (!inside(b) || !tiles[b] || flanks.some(i => tiles[i])) continue;
+      const id = idOf(a, b);
+      sites.set(id, { id, a, b, vertical, label: `${coordinate(a)}–${coordinate(b)}` });
+    }
+  }
+  return sites;
+}
+
+function trace(tiles, panels) {
+  const blocked = new Set(panels);
+  const parent = new Int16Array(COUNT).fill(-1), queue = [START];
+  parent[START] = START;
+  for (let head = 0; head < queue.length; head++) {
+    const a = queue[head];
+    for (const b of adjacent[a]) {
+      if (!tiles[b] || parent[b] !== -1 || (blocked.size && blocked.has(idOf(a, b)))) continue;
+      parent[b] = a;
+      queue.push(b);
+    }
+  }
+  const route = [];
+  if (parent[EXIT] !== -1) {
+    for (let at = EXIT; at !== START; at = parent[at]) route.push(at);
+    route.push(START);
+    route.reverse();
+  }
+  return {
+    route, feet: route.length ? route.length * CELL : null,
+    isolated: tiles.filter(Boolean).length - queue.length,
+    clearing: route.some(i => row(i) >= 8 && row(i) <= 11 && col(i) >= 8 && col(i) <= 11)
+  };
+}
+
+const ROUTE_COLORS = ['#086981', '#b3261e', '#6b3fa0', '#b06000', '#c2185b', '#3949ab', '#5d4037', '#455a64'];
+const ROUTE_ROUNDS = 40, NEW_SHARE = 1 / 3;
+
+// Finds meaningfully different routes: each search makes tiles used by earlier routes costlier,
+// and a route is kept only if at least a third of it is path no kept route has covered yet.
+function routeOptions(tiles, panels, shortest) {
+  if (!shortest.length) return { routes: [] };
+  const blocked = new Set(panels);
+  const walkable = tiles.flatMap((open, i) => (open ? [i] : []));
+  const exits = walkable.reduce((map, at) => map.set(at, adjacent[at].filter(next => tiles[next] && !blocked.has(idOf(at, next)))), new Map());
+  const cost = new Float64Array(COUNT).fill(1), covered = new Set(), routes = [], seen = new Set();
+  const consider = route => {
+    const key = route.join();
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (routes.length && route.filter(t => !covered.has(t)).length < Math.max(4, route.length * NEW_SHARE)) return;
+    routes.push(route);
+    route.forEach(t => covered.add(t));
+  };
+  consider(shortest);
+  shortest.forEach(t => { cost[t] += 1; });
+  for (let round = 0; round < ROUTE_ROUNDS && routes.length < ROUTE_COLORS.length; round++) {
+    const dist = new Float64Array(COUNT).fill(Infinity), prev = new Int16Array(COUNT).fill(-1), done = new Uint8Array(COUNT);
+    dist[START] = 0;
+    for (;;) {
+      let at = -1, best = Infinity;
+      for (const i of walkable) if (!done[i] && dist[i] < best) { at = i; best = dist[i]; }
+      if (at === -1 || at === EXIT) break;
+      done[at] = 1;
+      for (const next of exits.get(at)) {
+        const d = best + cost[next];
+        if (d < dist[next]) { dist[next] = d; prev[next] = at; }
+      }
+    }
+    if (dist[EXIT] === Infinity) break;
+    const route = [];
+    for (let t = EXIT; t !== -1; t = prev[t]) route.push(t);
+    route.reverse();
+    consider(route);
+    route.forEach(t => { cost[t] += 1; });
+  }
+  const [first, ...rest] = routes;
+  return { routes: [first, ...rest.sort((a, b) => a.length - b.length)] };
+}
+
+function initial() {
+  return { tiles: Array.from(TRACE, char => char !== '#'), a: [], b: [idOf(54, 74)] };
+}
+function notice(text) {
+  $('storage').hidden = false;
+  $('storage').textContent = text;
+}
+function load() {
+  try {
+    const raw = localStorage.getItem(STORE);
+    if (!raw) return initial();
+    const data = JSON.parse(raw);
+    if (!Array.isArray(data?.tiles) || data.tiles.length !== COUNT || !data.tiles.every((tile, i) =>
+      typeof tile === 'boolean' && (inside(i) || tile === (i === START || i === EXIT)))) throw new Error('Invalid tiles');
+    const sites = gateSites(data.tiles);
+    if (!KEYS.every(key => Array.isArray(data[key]) && data[key].every(id => sites.has(id))
+      && new Set(data[key]).size === data[key].length)) throw new Error('Invalid panel positions');
+    return data;
+  } catch {
+    notice('Could not load the saved design. Showing the original sketch.');
+    return initial();
+  }
+}
+let state = load(), proposals = [];
+const tileFocus = { a: SIZE + 1, b: SIZE + 1 };
+const focused = { a: null, b: null };
+function save() {
+  try {
+    localStorage.setItem(STORE, JSON.stringify(state));
+    $('storage').hidden = true;
+  } catch {
+    notice('This browser could not save the design. Keep the page open to retain edits.');
+  }
+}
+
+function svg(tag, attrs) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+  return el;
+}
+const center = i => [(col(i) + 0.5) * CELL, (row(i) + 0.5) * CELL];
+function appendAxes(map) {
+  for (const axis of ['top', 'left']) {
+    const strip = document.createElement('div');
+    strip.className = `axis ${axis}`;
+    strip.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < SIZE; i++) {
+      const label = document.createElement('span');
+      label.textContent = axis === 'top' ? column(i) : i + 1;
+      strip.append(label);
+    }
+    map.append(strip);
+  }
+}
+function paintMap(key, result, sites) {
+  const map = $(`map-${key}`), ink = svg('svg', { viewBox: '0 0 100 100', 'aria-hidden': 'true' });
+  const hit = document.createElement('div');
+  hit.className = 'hit';
+  state.tiles.forEach((walkable, i) => {
+    if (walkable) ink.append(svg('rect', { x: col(i) * CELL, y: row(i) * CELL, width: CELL, height: CELL, fill: 'var(--path)' }));
+  });
+  ink.append(svg('path', {
+    d: Array.from({ length: SIZE - 1 }, (_, i) => `M${(i + 1) * CELL},0v100 M0,${(i + 1) * CELL}h100`).join(' '),
+    stroke: '#20352a', 'stroke-width': '.12', opacity: '.32'
+  }));
+  ink.append(svg('rect', { x: 40.5, y: 40.5, width: 19, height: 19, rx: 1,
+    fill: 'none', stroke: '#6f5e41', 'stroke-width': '.35', 'stroke-dasharray': '1 1' }));
+  const shown = visibleRoutes(result);
+  const focus = shown.length > 1 ? focused[key] : null;
+  const spacing = shown.length > 1 ? Math.min(0.6, 3.2 / (shown.length - 1)) : 0;
+  const order = shown.map((_, k) => k).reverse();
+  if (focus !== null) order.push(...order.splice(order.indexOf(focus), 1));
+  for (const k of order) {
+    const shift = (k - (shown.length - 1) / 2) * spacing;
+    const points = [[7.5, 100], ...shown[k].map(center), [100, 7.5]];
+    ink.append(svg('polyline', { points: points.map(([x, y]) => `${x + shift},${y + shift}`).join(' '),
+      fill: 'none', stroke: ROUTE_COLORS[k], opacity: focus === null || focus === k ? '1' : '.16',
+      'stroke-width': focus === k ? '1.3' : shown.length > 1 ? '.75' : '1.05',
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+  }
+  for (const [i, text] of [[START, 'S'], [EXIT, 'E']]) {
+    const [x, y] = center(i);
+    ink.append(svg('circle', { cx: x, cy: y, r: '1.85', fill: '#243b31' }));
+    const label = svg('text', { x, y: y + 0.9, fill: 'white', 'font-size': '2.55', 'font-weight': '800', 'text-anchor': 'middle' });
+    label.textContent = text;
+    ink.append(label);
+  }
+  if ($('mode').value === 'trace') {
+    hit.classList.add('tiles');
+    state.tiles.forEach((walkable, i) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'tile';
+      button.disabled = !inside(i);
+      button.tabIndex = i === tileFocus[key] ? 0 : -1;
+      button.setAttribute('aria-label', `${coordinate(i)}: ${walkable ? 'path' : 'hedge'}`);
+      button.addEventListener('click', () => editTile(key, i));
+      button.addEventListener('keydown', event => {
+        const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -SIZE, ArrowDown: SIZE }[event.key];
+        if (step === undefined) return;
+        event.preventDefault();
+        const next = i + step;
+        if (!inside(next)) return;
+        tileFocus[key] = next;
+        button.tabIndex = -1;
+        hit.children[next].tabIndex = 0;
+        hit.children[next].focus();
+      });
+      hit.append(button);
+    });
+    for (const id of state[key]) {
+      const { a, b } = sites.get(id);
+      const [ax, ay] = center(a), [bx, by] = center(b);
+      const x = (ax + bx) / 2, y = (ay + by) / 2;
+      const half = CELL / 2;
+      ink.append(svg('line', { x1: x - (ax === bx ? half : 0), x2: x + (ax === bx ? half : 0),
+        y1: y - (ay === by ? half : 0), y2: y + (ay === by ? half : 0), stroke: 'var(--panel)', 'stroke-width': '1' }));
+    }
+  } else {
+    for (const { id, a, b, vertical, label } of sites.values()) {
+      const button = document.createElement('button');
+      const active = state[key].includes(id);
+      const [ax, ay] = center(a), [bx, by] = center(b);
+      button.type = 'button';
+      button.className = `gate ${vertical ? 'vertical' : 'horizontal'}${active ? ' closed' : ''}`;
+      button.dataset.gate = id;
+      button.style.left = `${(ax + bx) / 2}%`;
+      button.style.top = `${(ay + by) / 2}%`;
+      button.setAttribute('aria-label', `Panel at ${label}`);
+      button.setAttribute('aria-pressed', String(active));
+      button.title = `${active ? 'Remove' : 'Place'} panel at ${label}`;
+      button.addEventListener('click', () => editPanel(key, id, label));
+      hit.append(button);
+    }
+  }
+  map.replaceChildren(ink, hit);
+  appendAxes(map);
+}
+function visibleRoutes(result) {
+  const mode = $('routes').value;
+  return mode === 'none' ? [] : result.routes.slice(0, mode === 'short' ? 1 : ROUTE_COLORS.length);
+}
+function renderRoutes(key, result) {
+  const box = $(`routes-${key}`), shown = visibleRoutes(result);
+  box.replaceChildren();
+  shown.forEach((route, k) => {
+    const chip = document.createElement('button');
+    const swatch = document.createElement('i');
+    chip.type = 'button';
+    chip.className = 'chip';
+    swatch.style.background = ROUTE_COLORS[k];
+    chip.append(swatch, `${k === 0 ? 'Shortest' : `Route ${k + 1}`} · ${route.length * CELL} ft`);
+    chip.setAttribute('aria-pressed', String(focused[key] === k));
+    chip.title = shown.length > 1 ? 'Highlight this route' : '';
+    chip.disabled = shown.length < 2;
+    chip.addEventListener('click', () => {
+      focused[key] = focused[key] === k ? null : k;
+      render();
+      $(`routes-${key}`).children[k].focus();
+    });
+    box.append(chip);
+  });
+}
+function render() {
+  const sites = gateSites(state.tiles);
+  const [a, b] = KEYS.map(key => {
+    const result = trace(state.tiles, state[key]);
+    Object.assign(result, routeOptions(state.tiles, state[key], result.route));
+    if (focused[key] !== null && focused[key] >= visibleRoutes(result).length) focused[key] = null;
+    paintMap(key, result, sites);
+    renderRoutes(key, result);
+    const metrics = $(`metrics-${key}`);
+    const isolated = result.isolated ? `${result.isolated} path tile${result.isolated === 1 ? '' : 's'} cut off` : 'All paths reachable';
+    const clearing = result.clearing ? 'shortest goes via clearing' : 'shortest bypasses clearing';
+    const count = `${result.routes.length} distinct route${result.routes.length === 1 ? '' : 's'}`;
+    metrics.textContent = `${result.feet === null ? 'No route to the exit' : `${count} · ${clearing}`} · ${isolated}`;
+    metrics.classList.toggle('warning', Boolean(result.isolated) || result.feet === null);
+    $(`panels-${key}`).textContent = `Panels: ${state[key].length ? state[key].map(id => sites.get(id).label).join(', ') : 'none'}`;
+    return result;
+  });
+  const delta = b.feet - a.feet;
+  let verdict = 'At least one layout has no route to the exit.';
+  if (a.feet !== null && b.feet !== null) {
+    if (a.route.join() === b.route.join()) verdict = 'The shortest route is the same in both layouts.';
+    else if (!delta) verdict = 'The shortest routes differ, but both have the same length.';
+    else verdict = `Layout B’s shortest route is ${Math.abs(delta)} ft ${delta > 0 ? 'longer' : 'shorter'} than layout A’s.`;
+    if (a.routes.length !== b.routes.length) {
+      const plural = n => `${n} route${n === 1 ? '' : 's'}`;
+      verdict += ` A has ${plural(a.routes.length)}; B has ${plural(b.routes.length)}.`;
+    }
+  }
+  $('verdict').textContent = verdict;
+  $('instructions').textContent = $('mode').value === 'panels'
+    ? 'Click a dot to place a panel, or click a solid bar to remove it. Panels are independent in A and B.'
+    : 'Click an interior square to switch between hedge and path in both maps. Use arrow keys to move between squares. The boundary is fixed.';
+}
+function commit(message) {
+  focused.a = focused.b = null;
+  $('proposals').hidden = true;
+  save();
+  render();
+  $('status').textContent = message;
+}
+function editPanel(key, id, label) {
+  const placed = state[key].includes(id);
+  state[key] = placed ? state[key].filter(site => site !== id) : [...state[key], id];
+  commit(`${placed ? 'Removed' : 'Placed'} panel at ${label} in layout ${name(key)}.`);
+  $(`map-${key}`).querySelector(`[data-gate="${id}"]`)?.focus();
+}
+function editTile(key, i) {
+  tileFocus[key] = i;
+  state.tiles[i] = !state.tiles[i];
+  const sites = gateSites(state.tiles);
+  const oldCount = state.a.length + state.b.length;
+  for (const layout of KEYS) state[layout] = state[layout].filter(id => sites.has(id));
+  const removed = oldCount - state.a.length - state.b.length;
+  const status = `${coordinate(i)} is now ${state.tiles[i] ? 'a path' : 'a hedge'} in both layouts.`;
+  commit(removed ? `${status} Removed ${removed} panel placement${removed === 1 ? '' : 's'} that no longer fit.` : status);
+  $(`map-${key}`).querySelector('.tile[tabindex="0"]')?.focus();
+}
+
+function findProposals(tiles, panels, sites) {
+  const original = trace(tiles, panels), out = [];
+  if (original.isolated || original.feet === null) return out;
+  const route = original.route.join(), prior = new Set(original.route);
+  for (const from of panels.length ? panels : [null]) {
+    for (const to of sites.keys()) {
+      if (panels.includes(to)) continue;
+      const next = [...panels.filter(id => id !== from), to];
+      const result = trace(tiles, next);
+      if (result.isolated || result.feet === null || result.route.join() === route) continue;
+      out.push({ from, to, next, result, divergence: result.route.filter(i => !prior.has(i)).length });
+    }
+  }
+  return out.sort((a, b) => b.result.feet - a.result.feet || b.divergence - a.divergence);
+}
+$('suggest').addEventListener('click', () => {
+  const sites = gateSites(state.tiles);
+  proposals = findProposals(state.tiles, state.a, sites);
+  $('proposals').hidden = proposals.length === 0;
+  $('options').replaceChildren();
+  if (!proposals.length) {
+    $('status').textContent = 'No single panel placement or swap from layout A changes the shortest route while keeping every path reachable.';
+    return;
+  }
+  proposals.forEach(({ from, to, result }, i) => {
+    const option = document.createElement('option');
+    option.value = i;
+    const action = from ? `Move ${sites.get(from).label} → ${sites.get(to).label}` : `Place at ${sites.get(to).label}`;
+    option.textContent = `${action} · ${result.feet} ft · ${result.clearing ? 'via clearing' : 'bypasses clearing'}`;
+    $('options').append(option);
+  });
+  $('status').textContent = 'These suggestions start from layout A and keep all walkable areas connected.';
+  $('options').focus();
+});
+$('use').addEventListener('click', () => {
+  const selected = proposals[Number($('options').value)];
+  if (!selected) return;
+  state.b = selected.next;
+  commit('Applied the suggested panel configuration to layout B.');
+  $('suggest').focus();
+});
+$('copy').addEventListener('click', () => {
+  state.b = [...state.a];
+  commit('Copied panel positions from A to B.');
+});
+for (const key of KEYS) $(`clear-${key}`).addEventListener('click', () => {
+  state[key] = [];
+  commit(`Removed all panels from layout ${name(key)}.`);
+});
+$('reset').addEventListener('click', () => {
+  if (!window.confirm('Restore the traced sketch and the example panel placement?')) return;
+  state = initial();
+  commit('Restored the original sketch and the example panel placement.');
+});
+$('mode').addEventListener('change', render);
+$('routes').addEventListener('change', render);
+render();
+</script>
+</body>
+</html>
