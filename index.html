@@ -116,7 +116,7 @@
     </article>
   </section>
   <p id="verdict" aria-live="polite"></p>
-  <footer>Each square represents 5 × 5 ft. The dashed outline marks the central clearing; routes treat its openings as two-way. A route is a walk from entrance to exit that never doubles back. Up to eight distinct routes are shown; each covers at least a third of its length on path no other route shown uses, so small detours around a single hedge block don’t count as new routes. Panel positions are concept locations between hedge faces, not verified mounting points or emergency exits. Keep required exits clear and reconfigure only when the maze is empty.</footer>
+  <footer>Each square represents 5 × 5 ft. The dashed outline marks the central clearing; routes treat its openings as two-way. A path is a walk from entrance to exit that never returns to a spot it has already passed; the open clearing counts as one spot, so wandering inside it doesn’t create new paths. The maps draw up to eight of the most distinct routes; each covers at least a third of its length on walkway the others don’t, so small detours around a single hedge block aren’t drawn separately. Panel positions are concept locations between hedge faces, not verified mounting points or emergency exits. Keep required exits clear and reconfigure only when the maze is empty.</footer>
 </main>
 <script>
 'use strict';
@@ -242,6 +242,87 @@ function routeOptions(tiles, panels, shortest) {
   }
   const [first, ...rest] = routes;
   return { routes: [first, ...rest.sort((a, b) => a.length - b.length)] };
+}
+
+const PATH_COUNT_STEPS = 3000000;
+
+// Counts every entrance-to-exit walk that never revisits a spot. Open areas (2×2 blocks of path)
+// count as one spot, so wandering inside a clearing isn't counted as a new path. Corridors are
+// collapsed into single links between junctions to keep the search fast.
+function countPaths(tiles, panels) {
+  const blocked = new Set(panels);
+  const open = (a, b) => tiles[a] && tiles[b] && !blocked.has(idOf(a, b));
+  const node = Int32Array.from({ length: COUNT }, (_, i) => i);
+  const inArea = new Array(COUNT).fill(false);
+  for (let i = 0; i < COUNT; i++) {
+    if (col(i) === SIZE - 1 || row(i) === SIZE - 1) continue;
+    const [p, q, r, s] = [i, i + 1, i + SIZE, i + SIZE + 1];
+    if (open(p, q) && open(p, r) && open(q, s) && open(r, s)) [p, q, r, s].forEach(t => { inArea[t] = true; });
+  }
+  const grouped = new Array(COUNT).fill(false);
+  for (let i = 0; i < COUNT; i++) {
+    if (!inArea[i] || grouped[i]) continue;
+    const queue = [i];
+    grouped[i] = true;
+    for (let head = 0; head < queue.length; head++) {
+      for (const b of adjacent[queue[head]]) {
+        if (inArea[b] && !grouped[b] && open(queue[head], b)) { grouped[b] = true; queue.push(b); }
+      }
+    }
+    queue.forEach(t => { node[t] = COUNT + i; });
+  }
+  const links = new Map();
+  for (let a = 0; a < COUNT; a++) {
+    for (const b of adjacent[a]) {
+      if (!open(a, b) || node[a] === node[b]) continue;
+      if (!links.has(node[a])) links.set(node[a], new Set());
+      links.get(node[a]).add(node[b]);
+    }
+  }
+  const from = node[START], to = node[EXIT];
+  if (!links.has(from) || !links.has(to)) return { count: 0, capped: false };
+  const keep = id => id === from || id === to;
+  const trim = [...links.keys()].filter(id => !keep(id) && links.get(id).size < 2);
+  while (trim.length) {
+    const id = trim.pop();
+    if (!links.has(id)) continue;
+    for (const other of links.get(id)) {
+      const rest = links.get(other);
+      rest.delete(id);
+      if (!keep(other) && rest.size < 2) trim.push(other);
+    }
+    links.delete(id);
+  }
+  const junctions = [...links.keys()].filter(id => keep(id) || links.get(id).size !== 2);
+  const index = new Map(junctions.map((id, k) => [id, k]));
+  const edges = junctions.map(() => new Map());
+  junctions.forEach((id, k) => {
+    for (let step of links.get(id)) {
+      let previous = id;
+      while (!index.has(step)) {
+        const next = [...links.get(step)].find(n => n !== previous);
+        previous = step;
+        step = next;
+      }
+      const j = index.get(step);
+      if (j !== k) edges[k].set(j, (edges[k].get(j) || 0) + 1);
+    }
+  });
+  const adjacency = edges.map(map => [...map]);
+  const visited = new Uint8Array(junctions.length), target = index.get(to);
+  let count = 0, steps = 0, capped = false;
+  (function walk(at, ways) {
+    if (at === target) { count += ways; return; }
+    visited[at] = 1;
+    for (const [next, multiplicity] of adjacency[at]) {
+      if (visited[next]) continue;
+      if (++steps > PATH_COUNT_STEPS) { capped = true; break; }
+      walk(next, ways * multiplicity);
+      if (capped) break;
+    }
+    visited[at] = 0;
+  })(index.get(from), 1);
+  return { count, capped };
 }
 
 function initial() {
@@ -407,19 +488,37 @@ function renderRoutes(key, result) {
     box.append(chip);
   });
 }
+const analysisCache = { a: null, b: null };
+function analyze(key) {
+  const signature = `${state.tiles.map(Number).join('')}|${[...state[key]].sort().join()}`;
+  if (analysisCache[key]?.signature !== signature) {
+    const result = trace(state.tiles, state[key]);
+    Object.assign(result, routeOptions(state.tiles, state[key], result.route));
+    const { count, capped } = countPaths(state.tiles, state[key]);
+    analysisCache[key] = { signature, result: Object.assign(result, { paths: count, capped }) };
+  }
+  return analysisCache[key].result;
+}
+const pathCount = result => `${result.capped ? 'More than ' : ''}${result.paths.toLocaleString()} possible path${result.paths === 1 && !result.capped ? '' : 's'}`;
 function render() {
   const sites = gateSites(state.tiles);
   const [a, b] = KEYS.map(key => {
-    const result = trace(state.tiles, state[key]);
-    Object.assign(result, routeOptions(state.tiles, state[key], result.route));
+    const result = analyze(key);
     if (focused[key] !== null && focused[key] >= visibleRoutes(result).length) focused[key] = null;
     paintMap(key, result, sites);
     renderRoutes(key, result);
     const metrics = $(`metrics-${key}`);
     const isolated = result.isolated ? `${result.isolated} path tile${result.isolated === 1 ? '' : 's'} cut off` : 'All paths reachable';
     const clearing = result.clearing ? 'shortest goes via clearing' : 'shortest bypasses clearing';
-    const count = `${result.routes.length} distinct route${result.routes.length === 1 ? '' : 's'}`;
-    metrics.textContent = `${result.feet === null ? 'No route to the exit' : `${count} · ${clearing}`} · ${isolated}`;
+    const shown = `${result.routes.length} most distinct shown`;
+    metrics.replaceChildren();
+    if (result.feet === null) metrics.append('No route to the exit');
+    else {
+      const strong = document.createElement('strong');
+      strong.textContent = pathCount(result);
+      metrics.append(strong, ` · ${shown} · ${clearing}`);
+    }
+    metrics.append(` · ${isolated}`);
     metrics.classList.toggle('warning', Boolean(result.isolated) || result.feet === null);
     $(`panels-${key}`).textContent = `Panels: ${state[key].length ? state[key].map(id => sites.get(id).label).join(', ') : 'none'}`;
     return result;
@@ -430,9 +529,8 @@ function render() {
     if (a.route.join() === b.route.join()) verdict = 'The shortest route is the same in both layouts.';
     else if (!delta) verdict = 'The shortest routes differ, but both have the same length.';
     else verdict = `Layout B’s shortest route is ${Math.abs(delta)} ft ${delta > 0 ? 'longer' : 'shorter'} than layout A’s.`;
-    if (a.routes.length !== b.routes.length) {
-      const plural = n => `${n} route${n === 1 ? '' : 's'}`;
-      verdict += ` A has ${plural(a.routes.length)}; B has ${plural(b.routes.length)}.`;
+    if (a.paths !== b.paths || a.capped !== b.capped) {
+      verdict += ` A has ${pathCount(a)}; B has ${pathCount(b)}.`;
     }
   }
   $('verdict').textContent = verdict;
